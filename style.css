@@ -92,6 +92,11 @@ a { color: var(--navy); }
 .chip[aria-pressed="true"] { background: var(--red); border-color: var(--red); color: var(--card); }
 .person { display: inline-flex; align-items: center; gap: 8px; font-size: .9rem; }
 
+/* Sort and surprise */
+.viewbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.viewbar label { display: flex; align-items: center; gap: 8px; font: 500 .74rem var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.viewbar select { font: 400 .9rem var(--body); color: var(--ink); background: var(--card); border: 1.5px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+
 /* Grid of postcards */
 .grid {
   display: grid; gap: 18px; padding-block: 12px 32px;
@@ -133,6 +138,21 @@ a { color: var(--navy); }
 }
 .card .pic ~ .postmark, .card .nopic ~ .postmark { top: 12px; }
 
+/* Several friends, one thing: a stacked postcard with a count stamp */
+.card.stack { box-shadow: 5px 5px 0 -1px var(--card), 5px 5px 0 0 var(--line), 10px 10px 0 -1px var(--card), 10px 10px 0 0 var(--line); margin: 0 10px 10px 0; }
+.count-stamp {
+  position: absolute; left: 14px; top: 14px; z-index: 1;
+  font: 700 1rem/1 var(--display); color: var(--card); background: var(--teal);
+  padding: 6px 9px; border-radius: 4px; transform: rotate(-4deg);
+}
+.new-stamp {
+  position: absolute; left: 14px; bottom: 14px; z-index: 1;
+  font: 500 .66rem var(--mono); text-transform: uppercase; letter-spacing: .1em;
+  color: var(--mustard); border: 1.5px solid var(--mustard); padding: 2px 7px; border-radius: 3px;
+}
+.card.stack .new-stamp, .card .new-stamp { bottom: auto; top: 14px; left: auto; right: 96px; }
+.new-inline { margin-left: 8px; font: 500 .62rem var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--mustard); }
+
 .empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 40px 16px; border: 1.5px dashed var(--line); border-radius: 8px; }
 
 /* Dialogs */
@@ -147,6 +167,17 @@ dialog::backdrop { background: rgba(20, 23, 28, .55); }
 .detail-img { width: 100%; max-width: 100%; max-height: 380px; object-fit: cover; display: block; }
 .story { white-space: pre-wrap; margin: 0; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.together { margin: 0; font-weight: 600; color: var(--teal); }
+.take { display: grid; gap: 8px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.take:first-of-type { border-top: 0; padding-top: 0; }
+.take.focus, .nods li.focus { background: color-mix(in srgb, var(--mustard) 12%, transparent); outline: 6px solid color-mix(in srgb, var(--mustard) 12%, transparent); border-radius: 2px; }
+.nods { border-top: 1px dashed var(--line); padding-top: 12px; }
+.nods h3 { font: 500 .74rem var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+.nods ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.nods li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; align-items: center; }
+.plusone { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border: 1.5px dashed var(--teal); border-radius: 8px; }
+.plusone input { flex: 1 1 200px; min-width: 0; font: 400 .95rem var(--body); color: var(--ink); background: var(--paper); border: 1.5px solid var(--line); border-radius: 6px; padding: 7px 10px; }
+.btn.small { padding: 4px 10px; font-size: .8rem; }
 .tagline { font: 500 .74rem var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--red); }
 
 /* Forms */
@@ -181,6 +212,11 @@ dialog::backdrop { background: rgba(20, 23, 28, .55); }
 .admin ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .admin li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
 .admin li span { min-width: 0; overflow-wrap: anywhere; }
+.admin li.unsure { border-color: var(--mustard); background: color-mix(in srgb, var(--mustard) 10%, transparent); }
+.admin .when { font: 400 .72rem var(--mono); color: var(--muted); }
+.admin .why { color: var(--muted); font-size: .85rem; }
+.admin details summary { cursor: pointer; font-size: .9rem; color: var(--navy); margin: 6px 0; }
+.admin .hint { margin: 0; }
 
 .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font: 400 .76rem var(--mono); color: var(--muted); padding-block: 16px 32px; border-top: 1px solid var(--line); }
 

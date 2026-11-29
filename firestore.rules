@@ -7,7 +7,12 @@ rules_version = '2';
 // Who can do what:
 //   Anyone (no sign-in)  read entries, active categories, profiles
 //   Members              post favorites, edit/delete their own, suggest categories
-//   Admin                everything, plus approve categories and manage members
+//   Admin                everything, plus approve categories, manage members,
+//                        and read the matching report
+//
+// Matching: entries about the same thing share a groupId. The site groups
+// them automatically when someone posts and writes a line to /matchLog,
+// which only the admin can read.
 //
 // A member is a Google account whose email has a document in /members.
 // The admin is a user whose uid has a document in /admins (created once
@@ -37,7 +42,7 @@ service cloud.firestore {
       return v is string && v.size() <= max;
     }
     function validEntry(d) {
-      return d.keys().hasOnly(['title', 'categoryId', 'place', 'story', 'link', 'links', 'imageUrl', 'year',
+      return d.keys().hasOnly(['title', 'categoryId', 'place', 'story', 'link', 'links', 'imageUrl', 'year', 'groupId',
                                'authorId', 'authorName', 'createdAt', 'updatedAt'])
         && d.title is string && d.title.size() > 0 && d.title.size() <= 120
         && shortText(d.categoryId, 60)
@@ -47,6 +52,7 @@ service cloud.firestore {
         && shortText(d.link, 500)
         && (!('links' in d) || (d.links is list && d.links.size() <= 6))
         && shortText(d.imageUrl, 500)
+        && (!('groupId' in d) || shortText(d.groupId, 60))
         && shortText(d.authorName, 60)
         && d.updatedAt == request.time;
     }
@@ -107,6 +113,23 @@ service cloud.firestore {
         && validEntry(request.resource.data);
       allow delete: if signedIn()
         && (resource.data.authorId == request.auth.uid || isAdmin());
+    }
+
+    // Matching report. Members' browsers add a line when they post;
+    // only the admin can read it or mark lines as looked at.
+    match /matchLog/{id} {
+      allow read, delete: if isAdmin();
+      allow create: if isMember()
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly(['type', 'entryId', 'groupId', 'title', 'matchedTitle', 'matchedAuthor',
+                                                 'reason', 'score', 'pairKey', 'actorId', 'actorName', 'reviewed', 'createdAt'])
+        && shortText(request.resource.data.type, 20)
+        && shortText(request.resource.data.title, 120)
+        && shortText(request.resource.data.matchedTitle, 120)
+        && shortText(request.resource.data.reason, 120);
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reviewed']);
     }
   }
 }

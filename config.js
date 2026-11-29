@@ -33,6 +33,14 @@ export const site = {
   ownerName: "Jim", // shown in "ask Jim to add you"
 };
 
+// 4) Project hub: the Suggestion button and the shared activity feed.
+//    Paste the hub's web address once it's live, like "https://project-hub.onrender.com".
+//    Leave blank and the site works exactly as before, with no button.
+export const projectHub = {
+  url: "",
+  site: "confabulator",   // must match this site's id in the hub's site list
+};
+
 // Categories the admin can add with one click from the Admin panel.
 export const starterCategories = [
   "Restaurants",

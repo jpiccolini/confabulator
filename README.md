@@ -25,7 +25,7 @@ config.js        YOUR settings — the only file you edit to go live
 firestore.rules  who may read and write what (pasted into Firebase)
 ```
 
-Until `config.js` has real Firebase values, the site runs in **demo mode** with six sample favorites, so you can deploy it and look at it right away.
+Until `config.js` has real Firebase values, the site runs in **demo mode**: sample favorites, and you act as a sample admin, so you can post, +1, and try the matching report without Firebase. Nothing is saved.
 
 ## Setup (about 30 minutes)
 
@@ -130,14 +130,42 @@ then open http://localhost:8000. `localhost` is already an authorized Firebase d
 
 ```
 entries/{id}      title, categoryId, place, story, link, links (up to 6), year (optional), imageUrl,
-                  authorId, authorName, createdAt, updatedAt
+                  groupId (optional), authorId, authorName, createdAt, updatedAt
 categories/{id}   name, status ("active" | "pending"), suggestedBy, suggestedByName, createdAt
 members/{email}   addedAt, note            ← who may post
 admins/{uid}      role                     ← created by hand, step 5
 profiles/{uid}    displayName, photoURL, updatedAt
+matchLog/{id}     type, entryId, groupId, title, matchedTitle, matchedAuthor, reason, score,
+                  pairKey, actorId, actorName, reviewed, createdAt   ← admin-only report
 ```
 
 Share links look like `…/#e=<entry id>` and open that favorite directly.
+
+## How matching works
+
+When friends recommend the same thing, their posts show as one stacked card ("×3") with every
+link combined and each person's words underneath. Nobody is asked anything; it happens when they post.
+
+- **Grouping.** Entries that share a `groupId` are one group. The first post about a thing has no
+  `groupId`; later ones point at its id, so nobody else's entry has to change.
+- **Deciding a match** (`compare()` in `app.js`): the same link (YouTube video, Spotify album, a
+  restaurant's own site) counts as certain. Otherwise names are compared after ignoring case,
+  accents, punctuation and a leading "The". A score of 80% or more groups automatically. A different
+  category, a different year, or a "where, or by whom" with no words in common caps the score below
+  that, so a book and its film stay separate.
+- **+1 or full take.** A short post (280 characters or fewer) in a group shows as a +1 line; a longer
+  one shows as its own write-up. Inside a group's card, members also get a **+1, me too** box.
+- **Same person twice.** If you post something you already recommended, the new words and links
+  are added to your earlier post instead of making a second one.
+- **Admin report.** Admin → **Matching report** lists every grouping. Amber lines were close calls.
+  **Looks right** clears a line; **Not the same** splits that post back out. **Might be the same**
+  lists near-misses (60–79%) with **Same thing** and **Different** buttons. Each group's card also
+  shows a **Split out** button to the admin.
+
+The thresholds are constants near the top of section 2 of `app.js` (`AUTO_MATCH`, `MAYBE_MATCH`, `SHORT_NOTE`).
+
+**After changing `firestore.rules`, paste it into Firebase again** (Firestore → Rules → Publish).
+The matching report and grouping won't save until you do.
 
 ## Using it in class
 
@@ -147,7 +175,8 @@ Share links look like `…/#e=<entry id>` and open that favorite directly.
 
 ## Ideas for next versions
 
-- "Me too" seconds on a favorite
+- Comments on a favorite
+- "Want to try" bookmarks per friend
 - A personal page per friend (`#u=<uid>`)
 - Map view for places, using Leaflet like the Dijon site
-- Comments
+- Tags ("date night", "cheap") and CSV export

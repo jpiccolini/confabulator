@@ -2,12 +2,13 @@
 // CONFABULATOR — app
 // Plain JavaScript modules, no build step. Firebase is loaded from
 // Google's CDN. Sections:
-//   1. Setup and state      4. Rendering
-//   2. Firebase wiring      5. Forms and dialogs
-//   3. Data actions         6. Demo data
+//   1. Setup and state      5. Rendering
+//   2. Matching             6. Forms and dialogs
+//   3. Firebase wiring      7. Admin panel
+//   4. Data actions         8. Demo data
 // ============================================================
 
-import { firebaseConfig, cloudinary, site, starterCategories } from "./config.js";
+import { firebaseConfig, cloudinary, site, starterCategories, projectHub } from "./config.js";
 
 // ---------- 1. Setup and state ----------
 const FIREBASE_VERSION = "10.12.2";
@@ -17,19 +18,34 @@ const S = {
   user: null,          // Firebase user, or null
   isAdmin: false,
   isMember: false,
-  entries: [],         // [{id, title, categoryId, place, story, link, links, imageUrl, authorId, authorName, createdAt}]
+  entries: [],         // [{id, title, categoryId, place, story, links, imageUrl, year, groupId, authorId, authorName, createdAt}]
   categories: [],      // [{id, name}]
   pending: [],         // admin only: suggested categories
   members: [],         // admin only: [{id: email, note}]
+  log: [],             // admin only: the matching report (matchLog collection)
   cat: "all",
   q: "",
   person: null,        // uid to filter by
+  sort: "newest",      // newest | most | az
   editingId: null,
 };
 
 let fb = null;         // Firebase functions once loaded
 let db = null;
 let auth = null;
+
+// "New" stamps: anything posted since this browser's previous visit.
+// The previous-visit time is kept for the whole tab, so reloading doesn't clear the stamps.
+let prevVisit = 0;
+try {
+  const held = sessionStorage.getItem("confab.prevVisit");
+  if (held !== null) prevVisit = Number(held) || 0;
+  else {
+    prevVisit = Number(localStorage.getItem("confab.lastVisit")) || 0;
+    sessionStorage.setItem("confab.prevVisit", String(prevVisit));
+  }
+  localStorage.setItem("confab.lastVisit", String(Date.now()));
+} catch { /* private window: no stamps, nothing else changes */ }
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -58,13 +74,29 @@ const catName = (id) =>
   starterCategories.find((n) => slug(n) === id) ||
   "Other";
 const toDate = (t) => (t?.toDate ? t.toDate() : t instanceof Date ? t : t ? new Date(t) : null);
+const ms = (t) => toDate(t)?.getTime() || Date.now();
 const fmtDate = (t) => { const d = toDate(t); return d ? d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "just now"; };
+const myName = () => (S.user?.displayName || S.user?.email?.split("@")[0] || "Someone").slice(0, 60);
 
 function toast(msg) {
+  document.querySelectorAll(".toast").forEach((t) => t.remove());
   const t = h("div", { class: "toast", role: "status" }, msg);
   document.body.append(t);
-  setTimeout(() => t.remove(), 2600);
+  setTimeout(() => t.remove(), 3200);
 }
+
+// Project hub: loads the Suggestion button, and reports key actions to the hub's activity feed.
+const HUB = (projectHub?.url || "").replace(/\/+$/, "");
+if (HUB) {
+  const tag = document.createElement("script");
+  tag.type = "module";
+  tag.src = HUB + "/suggest.js";
+  tag.dataset.hubSite = projectHub.site;
+  tag.dataset.hubName = site.name;
+  document.body.append(tag);
+}
+const report = (type, summary, url) => { if (!DEMO) window.hub?.activity?.(type, summary, { actor: myName(), url }); };
+const entryUrl = (id) => `${location.origin}${location.pathname}#e=${id}`;
 
 // Cloudinary: ask for a resized, auto-format copy so pages stay light.
 function sized(url, w) {
@@ -109,10 +141,10 @@ function richText(text) {
   });
 }
 
-// The story as plain text, for card previews and search.
 // "Miles Davis · 1959": who or where, plus the release year when there is one.
 const metaLine = (e) => [e.place, e.year].filter(Boolean).join(" · ");
 
+// The story as plain text, for card previews and search.
 const plainText = (text) => String(text || "").replace(/\*\*([^*\n]+?)\*\*/g, "$1").replace(/\*([^*\s][^*\n]*?)\*/g, "$1");
 
 // Wraps the selected words in the story box with ** or *.
@@ -145,7 +177,151 @@ function linkLabel(link) {
   } catch { return "Open link"; }
 }
 
-// ---------- 2. Firebase wiring ----------
+// ---------- 2. Matching ----------
+// When two friends recommend the same thing, their entries share a group.
+// An entry's group key is its groupId, or its own id if it has none, so the
+// first entry about a thing never has to be changed when others join it.
+// Matching runs in the browser when someone posts; nobody is asked anything.
+// Every automatic grouping is written to the admin's matching report, where
+// it can be confirmed or split back out.
+
+const AUTO_MATCH = 0.8;   // at or above: grouped automatically
+const MAYBE_MATCH = 0.6;  // between this and AUTO_MATCH: listed for the admin to decide
+const SHORT_NOTE = 280;   // a story this short (or blank) in a group shows as a +1
+
+const groupKey = (e) => e.groupId || e.id;
+
+// "The Efrain's on Main!" → "efrains on main". Accents, punctuation and leading articles are ignored.
+const ARTICLES = new Set(["the", "a", "an", "le", "la", "les", "el", "los", "las"]);
+function normTitle(s) {
+  return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/&/g, " and ").replace(/['’`]/g, "").replace(/[^a-z0-9]+/g, " ").trim()
+    .split(" ").filter((w, i) => w && !(i === 0 && ARTICLES.has(w))).join(" ");
+}
+
+// Similarity of two strings from 0 to 1, by shared letter pairs (Dice coefficient).
+function similarity(a, b) {
+  a = a.replace(/ /g, ""); b = b.replace(/ /g, "");
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const pairs = new Map();
+  for (let i = 0; i < a.length - 1; i++) { const p = a.slice(i, i + 2); pairs.set(p, (pairs.get(p) || 0) + 1); }
+  let shared = 0;
+  for (let i = 0; i < b.length - 1; i++) {
+    const p = b.slice(i, i + 2), n = pairs.get(p);
+    if (n) { shared++; pairs.set(p, n - 1); }
+  }
+  return (2 * shared) / (a.length - 1 + b.length - 1);
+}
+
+// A link reduced to what identifies the thing: no https, www, tracking codes or trailing slash.
+// Links to big general sites' front pages identify nothing, so they're ignored.
+const GENERIC_HOSTS = /^(google\.[a-z.]+|maps\.google\.[a-z.]+|youtube\.com|spotify\.com|open\.spotify\.com|[a-z]+\.wikipedia\.org|imdb\.com|amazon\.[a-z.]+|apple\.com|music\.apple\.com|yelp\.com|tripadvisor\.com|facebook\.com|instagram\.com|goo\.gl|maps\.app\.goo\.gl|bandcamp\.com|nytimes\.com)$/;
+function linkKey(url) {
+  try {
+    const u = new URL(String(url).trim());
+    const host = u.hostname.toLowerCase().replace(/^(www|m)\./, "");
+    const yt = host === "youtu.be" ? u.pathname.slice(1, 12) : /youtube\.com$/.test(host) ? (u.searchParams.get("v") || "") : "";
+    if (yt) return "youtube:" + yt;
+    const path = decodeURIComponent(u.pathname).replace(/\/+$/, "").toLowerCase();
+    if (!path && GENERIC_HOSTS.test(host)) return "";
+    return host + path;
+  } catch { return ""; }
+}
+
+// Do two "where, or by whom" lines plausibly describe the same place or maker?
+function placesAgree(a, b) {
+  const A = normTitle(a), B = normTitle(b);
+  if (!A || !B) return true;
+  const words = new Set(A.split(" "));
+  return B.split(" ").some((w) => words.has(w));
+}
+
+// How sure are we that entries x and y are about the same thing? → {score, reason}
+function compare(x, y) {
+  const lx = new Set(entryLinks(x).map(linkKey).filter(Boolean));
+  if (entryLinks(y).some((l) => lx.has(linkKey(l)))) return { score: 1, reason: "same link" };
+
+  const a = normTitle(x.title), b = normTitle(y.title);
+  if (!a || !b) return { score: 0, reason: "" };
+  let score = 0, reason = "";
+  if (a === b) { score = 1; reason = "same name"; }
+  else {
+    const [short, long] = a.length < b.length ? [a, b] : [b, a];
+    if (short.length >= 5 && (" " + long + " ").includes(" " + short + " ")) { score = 0.85; reason = "one name contains the other"; }
+    const sim = similarity(a, b);
+    if (sim > score) { score = sim; reason = "similar name"; }
+  }
+  // Same name but likely a different thing: lower it to "ask the admin".
+  const sameCat = x.categoryId === y.categoryId;
+  const yearsDiffer = x.year && y.year && x.year !== y.year;
+  if (!sameCat) { score = Math.min(score, 0.7); reason += ", different category"; }
+  if (yearsDiffer) { score = Math.min(score, 0.65); reason += ", different year"; }
+  if (!placesAgree(x.place, y.place)) { score = Math.min(score, 0.65); reason += ", different place or maker"; }
+  return { score: Math.round(score * 100) / 100, reason };
+}
+
+// The best existing group for a new or edited entry, or null.
+function findMatch(data, excludeId = null) {
+  let best = null;
+  for (const e of S.entries) {
+    if (e.id === excludeId || (excludeId && groupKey(e) === excludeId)) continue;
+    const m = compare(data, e);
+    if (m.score < AUTO_MATCH) continue;
+    const size = groupMembers(groupKey(e)).length;
+    if (!best || m.score > best.score || (m.score === best.score && size > best.size)) {
+      best = { ...m, entry: e, key: groupKey(e), size };
+    }
+  }
+  return best;
+}
+
+const groupMembers = (key) => S.entries.filter((e) => groupKey(e) === key);
+
+// All entries bundled into groups, each with a lead entry (the fullest one) for the card.
+function buildGroups(entries = S.entries) {
+  const map = new Map();
+  for (const e of entries) {
+    const k = groupKey(e);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(e);
+  }
+  return [...map.entries()].map(([key, list]) => {
+    list.sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
+    const lead = list.reduce((best, e) => (plainText(e.story).length + (e.imageUrl ? 40 : 0) >
+      plainText(best.story).length + (best.imageUrl ? 40 : 0) ? e : best), list[0]);
+    const people = [...new Map(list.map((e) => [e.authorId, e.authorName])).values()];
+    // Name, category, place and year come from the first post; the story shown on the card from the fullest.
+    const first = list[0];
+    const head = { title: first.title, categoryId: first.categoryId,
+                   place: first.place || lead.place, year: first.year || lead.year };
+    return { key, list, lead, head, people, latest: Math.max(...list.map((e) => ms(e.createdAt))) };
+  });
+}
+
+// A group's entries split into full write-ups ("takes") and short +1s.
+function takesAndNods(g) {
+  const takes = [], nods = [];
+  for (const e of g.list) {
+    (e === g.lead || plainText(e.story).length > SHORT_NOTE ? takes : nods).push(e);
+  }
+  takes.sort((a, b) => (a === g.lead ? -1 : b === g.lead ? 1 : ms(a.createdAt) - ms(b.createdAt)));
+  return { takes, nods };
+}
+
+// Every link from the group, with duplicates removed.
+function groupLinks(g) {
+  const seen = new Set(), out = [];
+  for (const e of [g.lead, ...g.list]) for (const l of entryLinks(e)) {
+    const k = linkKey(l) || l;
+    if (!seen.has(k)) { seen.add(k); out.push(l); }
+  }
+  return out;
+}
+
+const names = (list) => list.length <= 2 ? list.join(" and ") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
+
+// ---------- 3. Firebase wiring ----------
 async function startFirebase() {
   const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}`;
   const [app, authMod, fs] = await Promise.all([
@@ -172,6 +348,7 @@ async function startFirebase() {
     (snap) => {
       S.entries = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
       render();
+      refreshOpenDialogs();
       openFromHash();
     },
     (err) => showBanner("Error", "Couldn't load favorites: " + err.message)
@@ -186,6 +363,7 @@ async function startFirebase() {
     S.isMember = false;
     S.pending = [];
     S.members = [];
+    S.log = [];
     if (user) {
       try {
         S.isAdmin = (await fb.getDoc(fb.doc(db, "admins", user.uid))).exists();
@@ -193,27 +371,34 @@ async function startFirebase() {
       } catch (e) { console.warn(e); }
       // Keep the public display name current.
       fb.setDoc(fb.doc(db, "profiles", user.uid), {
-        displayName: (user.displayName || user.email.split("@")[0]).slice(0, 60),
+        displayName: myName(),
         photoURL: (user.photoURL || "").slice(0, 500),
         updatedAt: fb.serverTimestamp(),
       }).catch((e) => console.warn("profile", e));
 
       if (S.isAdmin) {
+        const refresh = () => { renderAccount(); if ($("#admin").open) renderAdmin(); };
         adminUnsubs.push(fb.onSnapshot(
           fb.query(fb.collection(db, "categories"), fb.where("status", "==", "pending")),
-          (snap) => { S.pending = snap.docs.map((d) => ({ id: d.id, ...d.data() })); renderAccount(); if ($("#admin").open) renderAdmin(); }
+          (snap) => { S.pending = snap.docs.map((d) => ({ id: d.id, ...d.data() })); refresh(); }
         ));
         adminUnsubs.push(fb.onSnapshot(fb.collection(db, "members"),
-          (snap) => { S.members = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => a.id.localeCompare(b.id)); if ($("#admin").open) renderAdmin(); }
+          (snap) => { S.members = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => a.id.localeCompare(b.id)); refresh(); }
+        ));
+        adminUnsubs.push(fb.onSnapshot(
+          fb.query(fb.collection(db, "matchLog"), fb.orderBy("createdAt", "desc"), fb.limit(300)),
+          (snap) => { S.log = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })); refresh(); },
+          (err) => console.warn("matchLog", err.message)
         ));
       }
     }
     render();
+    if (S.isAdmin && location.hash === "#admin" && !$("#admin").open) openAdmin();
   });
 }
 
 async function signIn() {
-  if (DEMO) { toast("Demo mode: connect Firebase in config.js to sign in."); return; }
+  if (DEMO) { toast("Demo mode: you're already signed in as a sample admin."); return; }
   try {
     await fb.signInWithPopup(auth, new fb.GoogleAuthProvider());
   } catch (e) {
@@ -221,43 +406,171 @@ async function signIn() {
   }
 }
 
-// ---------- 3. Data actions ----------
-async function saveEntry(data) {
-  const author = S.user.displayName || S.user.email.split("@")[0];
-  if (S.editingId) {
-    const old = S.entries.find((e) => e.id === S.editingId);
-    await fb.setDoc(fb.doc(db, "entries", S.editingId), {
-      ...data,
-      authorId: old.authorId,
-      authorName: old.authorName,
-      createdAt: old.createdAt,
-      updatedAt: fb.serverTimestamp(),
-    });
-    return S.editingId;
+// ---------- 4. Data actions ----------
+// Every write goes through these few functions. In demo mode they change the
+// in-memory lists instead, so the whole site can be tried without Firebase.
+const now = () => (DEMO ? new Date() : fb.serverTimestamp());
+
+async function addEntry(data) {
+  const full = { ...data, authorId: S.user.uid, authorName: myName(), createdAt: now(), updatedAt: now() };
+  if (DEMO) {
+    const id = "local" + Math.random().toString(36).slice(2, 9);
+    S.entries.unshift({ id, ...full });
+    render(); refreshOpenDialogs();
+    return id;
   }
-  const ref = await fb.addDoc(fb.collection(db, "entries"), {
-    ...data,
-    authorId: S.user.uid,
-    authorName: author.slice(0, 60),
-    createdAt: fb.serverTimestamp(),
-    updatedAt: fb.serverTimestamp(),
-  });
-  return ref.id;
+  return (await fb.addDoc(fb.collection(db, "entries"), full)).id;
+}
+
+// patch: fields to change. A value of null removes that field.
+async function updateEntry(id, patch) {
+  if (DEMO) {
+    const e = S.entries.find((x) => x.id === id);
+    for (const [k, v] of Object.entries(patch)) { if (v === null) delete e[k]; else e[k] = v; }
+    e.updatedAt = new Date();
+    render(); refreshOpenDialogs();
+    return;
+  }
+  const out = { updatedAt: fb.serverTimestamp() };
+  for (const [k, v] of Object.entries(patch)) out[k] = v === null ? fb.deleteField() : v;
+  await fb.updateDoc(fb.doc(db, "entries", id), out);
 }
 
 async function deleteEntry(id) {
+  if (DEMO) { S.entries = S.entries.filter((e) => e.id !== id); render(); refreshOpenDialogs(); return; }
   await fb.deleteDoc(fb.doc(db, "entries", id));
+}
+
+// One line in the admin's matching report.
+async function addLog(item) {
+  const full = {
+    type: item.type, entryId: item.entryId || "", groupId: item.groupId || "",
+    title: (item.title || "").slice(0, 120), matchedTitle: (item.matchedTitle || "").slice(0, 120),
+    matchedAuthor: (item.matchedAuthor || "").slice(0, 60), reason: (item.reason || "").slice(0, 120),
+    score: Number(item.score) || 0, pairKey: (item.pairKey || "").slice(0, 130),
+    actorId: S.user.uid, actorName: myName(), reviewed: !!item.reviewed, createdAt: now(),
+  };
+  try {
+    if (DEMO) { S.log.unshift({ id: "log" + Math.random().toString(36).slice(2, 9), ...full }); renderAccount(); if ($("#admin").open) renderAdmin(); return; }
+    await fb.addDoc(fb.collection(db, "matchLog"), full);
+  } catch (e) { console.warn("matchLog", e.message); } // the report is helpful, never required
+}
+
+async function updateLog(id, patch) {
+  if (DEMO) { Object.assign(S.log.find((l) => l.id === id), patch); renderAdmin(); renderAccount(); return; }
+  await fb.updateDoc(fb.doc(db, "matchLog", id), patch);
+}
+
+// Posting, with matching. Returns a short message for the toast.
+async function postEntry(data) {
+  const match = findMatch(data);
+  if (!match) {
+    const id = await addEntry(data);
+    report("post", `${myName()} posted “${data.title}”`, entryUrl(id));
+    return "Posted";
+  }
+
+  const others = groupMembers(match.key);
+  const mine = others.find((e) => e.authorId === S.user.uid);
+  const logBase = { groupId: match.key, title: data.title, matchedTitle: match.entry.title,
+                    matchedAuthor: match.entry.authorName, reason: match.reason, score: match.score };
+
+  // Already recommended it yourself: fold the new words into your earlier post.
+  if (mine) {
+    await updateEntry(mine.id, mergeInto(mine, data));
+    await addLog({ ...logBase, type: "merged-own", entryId: mine.id });
+    report("post", `${myName()} added to their post about “${mine.title}”`, entryUrl(mine.id));
+    return `Added to your earlier post about ${mine.title}`;
+  }
+
+  const id = await addEntry({ ...data, groupId: match.key });
+  await addLog({ ...logBase, type: "auto-grouped", entryId: id });
+  report("post", `${myName()} posted “${data.title}”, grouped with ${match.entry.authorName}'s`, entryUrl(id));
+  const who = [...new Set(others.map((e) => e.authorName))];
+  return `Posted. ${names(who)} recommended this too.`;
+}
+
+// Combines a second post by the same person into their first.
+function mergeInto(old, data) {
+  const story = !old.story ? data.story
+    : data.story && !old.story.includes(data.story) ? `${old.story}\n\n${data.story}`.slice(0, 4000)
+    : old.story;
+  const seen = new Set(), links = [];
+  for (const l of [...entryLinks(old), ...data.links]) {
+    const k = linkKey(l) || l;
+    if (!seen.has(k) && links.length < MAX_LINKS) { seen.add(k); links.push(l); }
+  }
+  const patch = { story, links, link: links[0] || "" };
+  if (!old.imageUrl && data.imageUrl) patch.imageUrl = data.imageUrl;
+  if (!old.place && data.place) patch.place = data.place;
+  if (!old.year && data.year) patch.year = data.year;
+  return patch;
+}
+
+// Saving an edit. An entry that isn't in a group yet gets a chance to join one.
+async function saveEdit(id, data) {
+  const old = S.entries.find((e) => e.id === id);
+  const alone = !old.groupId && groupMembers(old.id).length === 1;
+  const match = alone ? findMatch(data, id) : null;
+  if (match && !groupMembers(match.key).some((e) => e.authorId === old.authorId)) {
+    await updateEntry(id, { ...data, groupId: match.key });
+    await addLog({ type: "auto-grouped", entryId: id, groupId: match.key, title: data.title,
+      matchedTitle: match.entry.title, matchedAuthor: match.entry.authorName, reason: match.reason + " (after an edit)", score: match.score });
+    return "Saved, and grouped with " + match.entry.authorName + "'s";
+  }
+  await updateEntry(id, data);
+  return "Saved";
+}
+
+// +1 from a group's detail view: a short entry that joins the group directly.
+async function plusOne(g, note) {
+  const lead = g.head;
+  const data = { title: lead.title, categoryId: lead.categoryId, place: lead.place || "", story: note.trim().slice(0, 4000),
+                 link: "", links: [], imageUrl: "", groupId: g.key };
+  if (lead.year) data.year = lead.year;
+  const id = await addEntry(data);
+  await addLog({ type: "plus-one", entryId: id, groupId: g.key, title: lead.title, matchedTitle: lead.title,
+                 matchedAuthor: g.list[0].authorName, reason: note.trim() ? "+1 with a note" : "+1", score: 1, reviewed: true });
+  report("plus-one", `${myName()} gave a +1 to “${lead.title}”${note.trim() ? `: ${note.trim()}` : ""}`, entryUrl(id));
+}
+
+// Admin: take one entry out of its group. If it's the entry the others are keyed to,
+// the others move to a new key so they stay together.
+async function splitOut(entryId) {
+  const e = S.entries.find((x) => x.id === entryId);
+  const key = groupKey(e);
+  const rest = groupMembers(key).filter((x) => x.id !== entryId);
+  if (!rest.length) return;
+  if (e.groupId && e.groupId !== e.id) {
+    await updateEntry(e.id, { groupId: null });
+  } else {
+    const newKey = rest[0].id;
+    for (const x of rest) await updateEntry(x.id, x.id === newKey ? { groupId: null } : { groupId: newKey });
+    if (e.groupId) await updateEntry(e.id, { groupId: null });
+  }
+  await addLog({ type: "split", entryId, groupId: key, title: e.title, matchedTitle: rest[0].title,
+                 matchedAuthor: e.authorName, reason: "split out by admin", reviewed: true });
+}
+
+// Admin: put everything in group `from` into group `into`.
+async function joinGroups(into, from) {
+  const moving = groupMembers(from);
+  for (const x of moving) if (x.id !== into) await updateEntry(x.id, { groupId: into });
+  const target = groupMembers(into)[0] || moving[0];
+  await addLog({ type: "joined", entryId: moving[0]?.id, groupId: into, title: moving[0]?.title, matchedTitle: target?.title,
+                 matchedAuthor: target?.authorName, reason: "grouped by admin", score: 1, reviewed: true });
 }
 
 async function suggestCategory(name) {
   const id = slug(name);
   if (!id) throw new Error("Type a category name first.");
   if (S.categories.some((c) => c.id === id)) throw new Error(`"${catName(id)}" already exists.`);
+  if (DEMO) { S.categories.push({ id, name }); return; }
   await fb.setDoc(fb.doc(db, "categories", id), {
     name,
     status: S.isAdmin ? "active" : "pending",
     suggestedBy: S.user.uid,
-    suggestedByName: (S.user.displayName || "").slice(0, 60),
+    suggestedByName: myName(),
     createdAt: fb.serverTimestamp(),
   });
 }
@@ -273,10 +586,12 @@ async function uploadToCloudinary(file) {
   return json.secure_url;
 }
 
-// ---------- 4. Rendering ----------
+// ---------- 5. Rendering ----------
 function showBanner(label, text, extra) {
   $("#banner").replaceChildren(h("div", { class: "banner" }, h("b", {}, label), text, extra || ""));
 }
+
+const unreviewed = () => S.log.filter((l) => !l.reviewed).length;
 
 function renderAccount() {
   const nav = $("#acct");
@@ -287,22 +602,29 @@ function renderAccount() {
   const me = h("span", { class: "me" },
     isHttp(S.user.photoURL) ? h("img", { src: S.user.photoURL, alt: "", referrerpolicy: "no-referrer" }) : null,
     S.user.displayName || S.user.email);
+  const waiting = S.pending.length + unreviewed();
   nav.replaceChildren(...[
     S.isMember ? h("button", { class: "btn primary", onclick: () => openEditor() }, "Add a favorite") : null,
     h("button", { class: "btn ghost", onclick: () => { S.person = S.user.uid; render(); } }, "Mine"),
-    S.isAdmin ? h("button", { class: "btn", onclick: openAdmin }, S.pending.length ? `Admin (${S.pending.length})` : "Admin") : null,
+    S.isAdmin ? h("button", { class: "btn", onclick: openAdmin }, waiting ? `Admin (${waiting})` : "Admin") : null,
     me,
-    h("button", { class: "btn ghost", onclick: () => DEMO ? null : fb.signOut(auth) }, "Sign out"),
+    h("button", { class: "btn ghost", onclick: () => DEMO ? toast("Demo mode: nothing to sign out of.") : fb.signOut(auth) }, "Sign out"),
   ].filter(Boolean));
 }
 
+const isNew = (e) => prevVisit && ms(e.createdAt) > prevVisit && e.authorId !== S.user?.uid;
+
 function renderBanner() {
+  const fresh = S.entries.filter(isNew).length;
+  const freshNote = fresh ? ` ${fresh} new since your last visit, marked NEW.` : "";
   if (DEMO) {
-    showBanner("Demo mode", "These are sample favorites. Paste your Firebase settings into config.js to go live.");
+    showBanner("Demo mode", "Sample favorites, and you're a sample admin. Posts stay in this tab only. Paste your Firebase settings into config.js to go live.");
   } else if (S.user && !S.isMember) {
     showBanner("Almost in", `You're signed in as ${S.user.email}. Ask ${site.ownerName} to add that address so you can post.`);
   } else if (!S.user) {
-    showBanner("Welcome", "Browse freely. Friends on the list can sign in to add their own favorites.");
+    showBanner("Welcome", "These are favorites from a circle of friends, each with the story behind it. Browse freely. Friends on the list can sign in with Google to add their own." + freshNote);
+  } else if (fresh) {
+    showBanner("Since you were here", freshNote.trim());
   } else {
     $("#banner").replaceChildren();
   }
@@ -326,13 +648,20 @@ function renderChips() {
   } else pf.replaceChildren();
 }
 
-function filtered() {
+// Groups that pass the category, person and search filters, in the chosen order.
+function filteredGroups() {
   const q = S.q.trim().toLowerCase();
-  return S.entries.filter((e) =>
-    (S.cat === "all" || e.categoryId === S.cat) &&
-    (!S.person || e.authorId === S.person) &&
-    (!q || [e.title, e.place, e.year, plainText(e.story), e.authorName, catName(e.categoryId)].join(" ").toLowerCase().includes(q))
-  );
+  const hit = (e) => [e.title, e.place, e.year, plainText(e.story), e.authorName, catName(e.categoryId)].join(" ").toLowerCase().includes(q);
+  const groups = buildGroups().filter((g) =>
+    (S.cat === "all" || g.head.categoryId === S.cat) &&
+    (!S.person || g.list.some((e) => e.authorId === S.person)) &&
+    (!q || g.list.some(hit)));
+  const order = {
+    newest: (a, b) => b.latest - a.latest,
+    most: (a, b) => b.people.length - a.people.length || b.latest - a.latest,
+    az: (a, b) => normTitle(a.head.title).localeCompare(normTitle(b.head.title)),
+  }[S.sort] || ((a, b) => b.latest - a.latest);
+  return groups.sort(order);
 }
 
 // Striped placeholder with the first letter, used when there's no photo or it won't load.
@@ -340,26 +669,39 @@ function noPic(e) {
   return h("div", { class: "nopic", "aria-hidden": "true" }, (e.title || "?").trim()[0].toUpperCase());
 }
 
-function card(e) {
-  const img = sized(e.imageUrl, 640) || entryLinks(e).map(youTubeThumb).find(Boolean) || "";
+function groupImage(g, w) {
+  for (const e of [g.lead, ...g.list]) if (isHttp(e.imageUrl)) return sized(e.imageUrl, w);
+  return groupLinks(g).map(youTubeThumb).find(Boolean) || "";
+}
+
+function card(g) {
+  const e = g.lead, t = g.head;
+  const img = groupImage(g, 640);
+  const n = g.people.length;
+  const fresh = g.list.some(isNew);
+  const from = n === 1
+    ? `from ${e.authorName} · ${fmtDate(e.createdAt)}`
+    : n === 2 ? `from ${names(g.people)}` : `from ${g.people.slice(0, 2).join(", ")} and ${n - 2} more`;
   return h("article", {
-    class: "card", tabindex: "0", role: "button",
-    "aria-label": `${e.title}, ${catName(e.categoryId)}`,
-    onclick: () => openDetail(e.id),
-    onkeydown: (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openDetail(e.id); } },
+    class: "card" + (n > 1 ? " stack" : ""), tabindex: "0", role: "button",
+    "aria-label": `${t.title}, ${catName(t.categoryId)}${n > 1 ? `, recommended by ${n} friends` : ""}`,
+    onclick: () => openDetail(g.key),
+    onkeydown: (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openDetail(g.key); } },
   },
-    img ? h("img", { class: "pic", src: img, alt: "", loading: "lazy", onerror: (ev) => ev.target.replaceWith(noPic(e)) }) : noPic(e),
+    img ? h("img", { class: "pic", src: img, alt: "", loading: "lazy", onerror: (ev) => ev.target.replaceWith(noPic(t)) }) : noPic(t),
     h("div", { class: "body" },
-      h("h3", {}, e.title),
-      metaLine(e) ? h("div", { class: "place" }, metaLine(e)) : null,
+      h("h3", {}, t.title),
+      metaLine(t) ? h("div", { class: "place" }, metaLine(t)) : null,
       e.story ? h("p", { class: "excerpt" }, plainText(e.story)) : null,
-      h("div", { class: "from" }, `from ${e.authorName} · ${fmtDate(e.createdAt)}`)),
-    h("span", { class: "postmark", "aria-hidden": "true" }, catName(e.categoryId)),
+      h("div", { class: "from" }, from)),
+    h("span", { class: "postmark", "aria-hidden": "true" }, catName(t.categoryId)),
+    n > 1 ? h("span", { class: "count-stamp", title: `${n} friends recommend this` }, `×${n}`) : null,
+    fresh ? h("span", { class: "new-stamp" }, "New") : null,
   );
 }
 
 function renderGrid() {
-  const list = filtered();
+  const list = filteredGroups();
   const grid = $("#grid");
   if (!list.length) {
     const msg = S.entries.length
@@ -370,7 +712,8 @@ function renderGrid() {
     grid.replaceChildren(...list.map(card));
   }
   const people = new Set(S.entries.map((e) => e.authorId)).size;
-  $("#count").textContent = `${S.entries.length} favorites from ${people} ${people === 1 ? "friend" : "friends"}`;
+  const things = buildGroups().length;
+  $("#count").textContent = `${things} favorites from ${people} ${people === 1 ? "friend" : "friends"}`;
 }
 
 function render() {
@@ -380,41 +723,93 @@ function render() {
   renderGrid();
 }
 
-// ---------- 5. Forms and dialogs ----------
-function openDetail(id) {
-  const e = S.entries.find((x) => x.id === id);
-  if (!e) return;
+// Re-draw whichever dialog is open after the data changes underneath it.
+function refreshOpenDialogs() {
+  if ($("#detail").open && openKey) {
+    const key = S.entries.some((e) => groupKey(e) === openKey) ? openKey
+      : (S.entries.find((e) => e.id === openFocus) ? groupKey(S.entries.find((e) => e.id === openFocus)) : null);
+    if (key) drawDetail(key, openFocus); else $("#detail").close();
+  }
+  if ($("#admin").open) renderAdmin();
+}
+
+// ---------- 6. Forms and dialogs ----------
+let openKey = null, openFocus = null;
+
+function openDetail(key, focusId = null) {
+  if (!S.entries.some((e) => groupKey(e) === key)) return;
+  drawDetail(key, focusId);
   const dlg = $("#detail");
-  const mine = S.user && (S.user.uid === e.authorId || S.isAdmin);
-  const img = sized(e.imageUrl, 1200) || entryLinks(e).map(youTubeThumb).find(Boolean) || "";
-  let confirmDel = false;
+  if (!dlg.open) dlg.showModal();
+  if (focusId) document.getElementById("take-" + focusId)?.scrollIntoView({ block: "center" });
+}
+
+function drawDetail(key, focusId) {
+  openKey = key; openFocus = focusId;
+  const g = buildGroups(groupMembers(key))[0];
+  const e = g.lead;
+  const dlg = $("#detail");
+  const img = groupImage(g, 1200);
+  const { takes, nods } = takesAndNods(g);
+  const iAmIn = S.user && g.list.some((x) => x.authorId === S.user.uid);
+  const canAct = (x) => S.user && (S.user.uid === x.authorId || S.isAdmin);
+
+  // Edit / delete / split controls for one entry.
+  const controls = (x) => {
+    let confirmDel = false;
+    return [
+      canAct(x) ? h("button", { class: "btn small", onclick: () => { dlg.close(); openEditor(x); } }, "Edit") : null,
+      canAct(x) ? h("button", { class: "btn small danger", onclick: async (ev) => {
+        if (!confirmDel) { confirmDel = true; ev.target.textContent = "Click again to delete"; return; }
+        try { await deleteEntry(x.id); toast("Deleted"); } catch (err) { toast(err.message); }
+      } }, "Delete") : null,
+      S.isAdmin && g.list.length > 1 ? h("button", { class: "btn small ghost", title: "Admin: this isn't the same thing",
+        onclick: async () => { try { await splitOut(x.id); toast("Split out"); } catch (err) { toast(err.message); } } }, "Split out") : null,
+    ];
+  };
+  const byline = (x) => h("div", { class: "from" },
+    h("a", { href: "#", onclick: (ev) => { ev.preventDefault(); dlg.close(); S.person = x.authorId; render(); } }, x.authorName),
+    ` · ${fmtDate(x.createdAt)}`, isNew(x) ? h("span", { class: "new-inline" }, "new") : null);
+
+  // The +1 box, for members who haven't recommended this yet.
+  const note = h("input", { maxlength: String(SHORT_NOTE), placeholder: "Add a few words (optional)", "aria-label": "Note with your +1" });
+  const plusBox = S.isMember && !iAmIn ? h("form", { class: "plusone", onsubmit: async (ev) => {
+    ev.preventDefault();
+    try { await plusOne(g, note.value); toast("+1 added"); } catch (err) { toast(err.message); }
+  } }, h("button", { class: "btn primary", type: "submit" }, "+1, me too"), note) : null;
+
+  const links = groupLinks(g);
   dlg.replaceChildren(
     img ? h("img", { class: "detail-img", src: img, alt: "", onerror: (ev) => ev.target.remove() }) : "",
     h("div", { class: "sheet-inner" },
-      h("div", { class: "tagline" }, catName(e.categoryId)),
-      h("h2", {}, e.title),
-      metaLine(e) ? h("div", { class: "place" }, metaLine(e)) : null,
-      e.story ? h("p", { class: "story" }, richText(e.story)) : null,
-      h("div", { class: "from" },
-        "from ",
-        h("a", { href: "#", onclick: (ev) => { ev.preventDefault(); dlg.close(); S.person = e.authorId; render(); } }, e.authorName),
-        ` · ${fmtDate(e.createdAt)}`),
-      h("div", { class: "row" },
-        entryLinks(e).map((url, i) => h("a", { class: i === 0 ? "btn primary" : "btn", href: url, target: "_blank", rel: "noopener" }, linkLabel(url))),
-        h("button", { class: "btn", onclick: () => share(e) }, "Copy share link"),
-        mine ? h("button", { class: "btn", onclick: () => { dlg.close(); openEditor(e); } }, "Edit") : null,
-        mine ? h("button", { class: "btn danger", onclick: async (ev) => {
-          if (!confirmDel) { confirmDel = true; ev.target.textContent = "Click again to delete"; return; }
-          try { await deleteEntry(e.id); dlg.close(); toast("Deleted"); } catch (err) { toast(err.message); }
-        } }, "Delete") : null,
-        h("button", { class: "btn ghost", onclick: () => dlg.close() }, "Close"),
-      ),
+      h("div", { class: "tagline" }, catName(g.head.categoryId)),
+      h("h2", {}, g.head.title),
+      metaLine(g.head) ? h("div", { class: "place" }, metaLine(g.head)) : null,
+      g.people.length > 1 ? h("p", { class: "together" }, `Recommended by ${names(g.people)}`) : null,
+      links.length ? h("div", { class: "row" },
+        links.map((url, i) => h("a", { class: i === 0 ? "btn primary" : "btn", href: url, target: "_blank", rel: "noopener" }, linkLabel(url)))) : null,
+
+      takes.map((x) => h("section", { class: "take" + (x.id === focusId ? " focus" : ""), id: "take-" + x.id },
+        g.list.length > 1 ? byline(x) : null,
+        x.story ? h("p", { class: "story" }, richText(x.story)) : null,
+        g.list.length === 1 ? byline(x) : null,
+        h("div", { class: "row" },
+          h("button", { class: "btn small", onclick: () => share(x) }, "Copy share link"),
+          controls(x)))),
+
+      nods.length ? h("section", { class: "nods" },
+        h("h3", {}, nods.length === 1 ? "Also recommended by" : `Also recommended by ${nods.length} friends`),
+        h("ul", {}, nods.map((x) => h("li", { id: "take-" + x.id, class: x.id === focusId ? "focus" : "" },
+          h("span", {}, h("b", {}, x.authorName), x.story ? h("span", {}, " — ", richText(x.story)) : " +1"),
+          h("span", { class: "row" }, controls(x)))))) : null,
+
+      plusBox,
+      h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => dlg.close() }, "Close")),
     ),
   );
-  history.replaceState(null, "", "#e=" + e.id);
-  dlg.showModal();
+  history.replaceState(null, "", "#e=" + (focusId || e.id));
 }
-$("#detail").addEventListener("close", () => history.replaceState(null, "", location.pathname));
+$("#detail").addEventListener("close", () => { openKey = null; openFocus = null; history.replaceState(null, "", location.pathname); });
 
 async function share(e) {
   const url = `${location.origin}${location.pathname}#e=${e.id}`;
@@ -426,7 +821,8 @@ let hashHandled = false;
 function openFromHash() {
   if (hashHandled) return;
   const m = location.hash.match(/^#e=([\w-]+)/);
-  if (m && S.entries.some((e) => e.id === m[1])) { hashHandled = true; openDetail(m[1]); }
+  const e = m && S.entries.find((x) => x.id === m[1]);
+  if (e) { hashHandled = true; openDetail(groupKey(e), e.id); }
 }
 
 function fillCategorySelect(selected) {
@@ -495,7 +891,6 @@ async function onFile(ev) {
 
 $("#entryForm").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  if (DEMO) { $("#formMsg").textContent = "Demo mode: connect Firebase to post."; return; }
   const links = $("#fLinks").value.split(/\s+/).map((l) => l.trim()).filter(Boolean);
   const imageUrl = $("#fImage").value.trim();
   const badLink = links.find((l) => !isHttp(l) || l.length > 500);
@@ -517,14 +912,13 @@ $("#entryForm").addEventListener("submit", async (ev) => {
     links,
     imageUrl,
   };
-  if (yearText) data.year = Number(yearText);   // left out entirely when blank
+  if (yearText) data.year = Number(yearText);
   $("#saveBtn").disabled = true;
   $("#formMsg").textContent = "Saving…";
   try {
-    const wasEdit = !!S.editingId;
-    await saveEntry(data);
+    const msg = S.editingId ? await saveEdit(S.editingId, data) : await postEntry(data);
     $("#editor").close();
-    toast(wasEdit ? "Saved" : "Posted");
+    toast(msg);
   } catch (err) {
     $("#formMsg").textContent = err.code === "permission-denied"
       ? `You're not on the list yet. Ask ${site.ownerName} to add ${S.user.email}.`
@@ -548,7 +942,6 @@ $("#fStory").addEventListener("keydown", (ev) => {
 $("#suggestBtn").addEventListener("click", async () => {
   const name = $("#fNewCat").value.trim();
   const msg = $("#suggestMsg");
-  if (DEMO) { msg.textContent = "Demo mode: connect Firebase to suggest categories."; return; }
   try {
     await suggestCategory(name);
     $("#fNewCat").value = "";
@@ -559,8 +952,44 @@ $("#suggestBtn").addEventListener("click", async () => {
   }
 });
 
-// Admin panel: approve categories, manage who can post.
+// Search, sort, surprise, home link.
+$("#q").addEventListener("input", (e) => { S.q = e.target.value; renderGrid(); });
+$("#sort").addEventListener("change", (e) => { S.sort = e.target.value; renderGrid(); });
+$("#surprise").addEventListener("click", () => {
+  const list = filteredGroups();
+  if (!list.length) { toast("Nothing to pick from. Clear the filters first."); return; }
+  openDetail(list[Math.floor(Math.random() * list.length)].key);
+});
+$("#home").addEventListener("click", (e) => { e.preventDefault(); S.cat = "all"; S.person = null; S.q = ""; $("#q").value = ""; render(); });
+
+// ---------- 7. Admin panel ----------
+// Category approvals, who can post, and the matching report.
 function openAdmin() { renderAdmin(); $("#admin").showModal(); }
+
+const LOG_TEXT = {
+  "auto-grouped": (l) => [h("b", {}, l.actorName), ` posted “${l.title}”, grouped with ${l.matchedAuthor}'s “${l.matchedTitle}”`],
+  "merged-own":   (l) => [h("b", {}, l.actorName), ` posted “${l.title}” again; added to their earlier “${l.matchedTitle}”`],
+  "plus-one":     (l) => [h("b", {}, l.actorName), ` gave a +1 to ${l.matchedAuthor}'s “${l.matchedTitle}”`],
+  "split":        (l) => [h("b", {}, l.actorName), ` split “${l.title}” out of “${l.matchedTitle}”`],
+  "joined":       (l) => [h("b", {}, l.actorName), ` grouped “${l.title}” with “${l.matchedTitle}”`],
+  "not-same":     (l) => [h("b", {}, l.actorName), ` marked “${l.title}” and “${l.matchedTitle}” as different`],
+};
+
+// Pairs of separate groups that might be the same thing, for the admin to decide.
+function possibleMatches() {
+  const dismissed = new Set(S.log.filter((l) => l.type === "not-same").map((l) => l.pairKey));
+  const groups = buildGroups();
+  const out = [];
+  for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++) {
+    const A = groups[i], B = groups[j];
+    const pairKey = [A.key, B.key].sort().join("|");
+    if (dismissed.has(pairKey)) continue;
+    let best = { score: 0 };
+    for (const x of A.list) for (const y of B.list) { const m = compare(x, y); if (m.score > best.score) best = m; }
+    if (best.score >= MAYBE_MATCH) out.push({ A, B, pairKey, ...best });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, 25);
+}
 
 function renderAdmin() {
   const dlg = $("#admin");
@@ -568,22 +997,67 @@ function renderAdmin() {
   const emailInput = h("input", { id: "aEmail", type: "email", placeholder: "friend@gmail.com", autocomplete: "off" });
   const noteInput = h("input", { id: "aNote", maxlength: "80", placeholder: "Name or note (optional)" });
   const act = (fn) => async (...args) => { try { await fn(...args); } catch (e) { toast(e.message); } };
+  const live = (fn) => act(async (...a) => DEMO ? toast("Demo mode: connect Firebase to manage this.") : fn(...a));
+
+  const fresh = S.log.filter((l) => !l.reviewed);
+  const older = S.log.filter((l) => l.reviewed).slice(0, 60);
+  const maybes = possibleMatches();
+  const stillGrouped = (l) => { const e = S.entries.find((x) => x.id === l.entryId); return e && groupMembers(groupKey(e)).length > 1 ? e : null; };
+
+  const logItem = (l) => {
+    const e = stillGrouped(l);
+    const unsure = l.score && l.score < 0.95 && l.type === "auto-grouped";
+    return h("li", { class: unsure ? "unsure" : "" },
+      h("span", {},
+        h("span", { class: "when" }, fmtDate(l.createdAt)), " ",
+        (LOG_TEXT[l.type] || LOG_TEXT["auto-grouped"])(l),
+        l.reason && l.type !== "plus-one" && l.type !== "split" && l.type !== "joined"
+          ? h("span", { class: "why" }, ` · ${l.reason}${l.score ? ` (${Math.round(l.score * 100)}%)` : ""}`) : null,
+        !S.entries.some((x) => x.id === l.entryId) && l.type !== "not-same" ? h("span", { class: "why" }, " · since deleted") : null),
+      h("span", { class: "row" },
+        e ? h("button", { class: "btn small", onclick: () => { dlg.close(); openDetail(groupKey(e), e.id); } }, "Open") : null,
+        e && (l.type === "auto-grouped" || l.type === "plus-one") ? h("button", { class: "btn small danger", onclick: act(async () => { await splitOut(e.id); await updateLog(l.id, { reviewed: true }); toast("Split out"); }) }, "Not the same") : null,
+        !l.reviewed ? h("button", { class: "btn small primary", onclick: act(() => updateLog(l.id, { reviewed: true })) }, "Looks right") : null));
+  };
 
   dlg.replaceChildren(h("div", { class: "sheet-inner admin" },
     h("h2", {}, "Admin"),
+    HUB ? h("p", { class: "hint" }, h("a", { href: `${HUB}/admin.html?site=${encodeURIComponent(projectHub.site)}`, target: "_blank", rel: "noopener" },
+      "Suggestions and activity for this site, in the project hub ↗")) : null,
+
+    h("h3", {}, `Matching report${fresh.length ? ` · ${fresh.length} to look at` : ""}`),
+    h("p", { class: "hint" }, "Posts about the same thing are grouped automatically. Each grouping is listed here. Amber ones were close calls."),
+    fresh.length
+      ? [h("ul", {}, fresh.map(logItem)),
+         h("button", { class: "btn small", onclick: act(async () => { for (const l of fresh) await updateLog(l.id, { reviewed: true }); }) }, "Mark all as looked at")]
+      : h("p", { class: "hint" }, "Nothing new."),
+    older.length ? h("details", {}, h("summary", {}, `Earlier (${older.length})`), h("ul", {}, older.map(logItem))) : null,
+
+    h("h3", {}, "Might be the same"),
+    maybes.length
+      ? h("ul", {}, maybes.map((m) => h("li", {},
+          h("span", {}, `“${m.A.head.title}” (${names(m.A.people)}) and “${m.B.head.title}” (${names(m.B.people)})`,
+            h("span", { class: "why" }, ` · ${m.reason} (${Math.round(m.score * 100)}%)`)),
+          h("span", { class: "row" },
+            h("button", { class: "btn small primary", onclick: act(() => {
+              const [into, from] = m.A.list.length >= m.B.list.length ? [m.A.key, m.B.key] : [m.B.key, m.A.key];
+              return joinGroups(into, from).then(() => toast("Grouped"));
+            }) }, "Same thing"),
+            h("button", { class: "btn small", onclick: act(() => addLog({ type: "not-same", pairKey: m.pairKey, title: m.A.head.title, matchedTitle: m.B.head.title, reviewed: true }).then(renderAdmin)) }, "Different")))))
+      : h("p", { class: "hint" }, "No near-matches waiting."),
 
     h("h3", {}, "Category suggestions"),
     S.pending.length
       ? h("ul", {}, S.pending.map((c) => h("li", {},
           h("span", {}, `${c.name} — from ${c.suggestedByName || "a friend"}`),
           h("span", { class: "row" },
-            h("button", { class: "btn primary", onclick: act(() => fb.updateDoc(fb.doc(db, "categories", c.id), { status: "active" })) }, "Approve"),
-            h("button", { class: "btn danger", onclick: act(() => fb.deleteDoc(fb.doc(db, "categories", c.id))) }, "Decline")))))
+            h("button", { class: "btn small primary", onclick: live(() => fb.updateDoc(fb.doc(db, "categories", c.id), { status: "active" })) }, "Approve"),
+            h("button", { class: "btn small danger", onclick: live(() => fb.deleteDoc(fb.doc(db, "categories", c.id))) }, "Decline")))))
       : h("p", { class: "hint" }, "No suggestions waiting."),
 
     missingStarters.length ? h("div", {},
       h("h3", {}, "Starter categories"),
-      h("button", { class: "btn", onclick: act(async () => {
+      h("button", { class: "btn", onclick: live(async () => {
         for (const n of missingStarters) {
           await fb.setDoc(fb.doc(db, "categories", slug(n)), { name: n, status: "active", suggestedBy: S.user.uid, suggestedByName: "", createdAt: fb.serverTimestamp() });
         }
@@ -592,8 +1066,7 @@ function renderAdmin() {
       }) }, `Add ${missingStarters.length} starter categories`)) : null,
 
     h("h3", {}, `Friends who can post (${S.members.length})`),
-    h("form", { class: "row", onsubmit: act(async (ev) => {
-      ev.preventDefault();
+    h("form", { class: "row", onsubmit: live(async (ev) => {
       const email = emailInput.value.trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast("Enter a full email address."); return; }
       await fb.setDoc(fb.doc(db, "members", email), { addedAt: fb.serverTimestamp(), note: noteInput.value.trim().slice(0, 80) });
@@ -602,31 +1075,31 @@ function renderAdmin() {
     }) }, emailInput, noteInput, h("button", { class: "btn primary", type: "submit" }, "Add")),
     h("ul", {}, S.members.map((m) => h("li", {},
       h("span", {}, m.id + (m.note ? ` — ${m.note}` : "")),
-      h("button", { class: "btn ghost", onclick: act(() => fb.deleteDoc(fb.doc(db, "members", m.id))) }, "Remove")))),
+      h("button", { class: "btn ghost", onclick: live(() => fb.deleteDoc(fb.doc(db, "members", m.id))) }, "Remove")))),
 
     h("div", { class: "row" }, h("button", { class: "btn", onclick: () => dlg.close() }, "Done")),
   ));
 }
-// The add-friend form handles its own submit; stop the browser from also
+// Forms in the panel handle their own submit; stop the browser from also
 // doing a full-page form submission.
 $("#admin").addEventListener("submit", (e) => e.preventDefault());
 
-// Search, home link, back to everyone.
-$("#q").addEventListener("input", (e) => { S.q = e.target.value; renderGrid(); });
-$("#home").addEventListener("click", (e) => { e.preventDefault(); S.cat = "all"; S.person = null; S.q = ""; $("#q").value = ""; render(); });
-
-// ---------- 6. Demo data ----------
+// ---------- 8. Demo data ----------
 function loadDemo() {
-  S.categories = ["Restaurants", "Places to visit", "Books", "Music", "Podcasts", "Services & trades", "Other"]
+  S.user = { uid: "me", displayName: "You (demo)", email: "you@example.com", photoURL: "" };
+  S.isAdmin = S.isMember = true;
+  S.categories = ["Restaurants", "Places to visit", "Books", "Music", "Movies & TV", "Podcasts", "Services & trades", "Other"]
     .map((n) => ({ id: slug(n), name: n }));
   const d = (days) => new Date(Date.now() - days * 864e5);
   S.entries = [
-    { id: "demo1", title: "Morning bakery on the square", categoryId: "restaurants", place: "Dijon, France", story: "Get there before 8 and order whatever just came out of the oven. The pain d'épices is the real thing.", link: "", imageUrl: "", authorId: "a", authorName: "Sample friend", createdAt: d(1) },
-    { id: "demo2", title: "Lake loop at sunset", categoryId: "places-to-visit", place: "Waneka Lake, Lafayette CO", story: "An easy walk with the Flatirons going orange behind you. Bring a jacket; it drops ten degrees fast.", link: "", imageUrl: "", authorId: "b", authorName: "Another friend", createdAt: d(3) },
-    { id: "demo3", title: "The Count of Monte Cristo", categoryId: "books", place: "Alexandre Dumas", year: 1844, story: "Twelve hundred pages that read like a weekend. Get the *Robin Buss* translation, **not** the old anonymous one.", link: "", imageUrl: "", authorId: "a", authorName: "Sample friend", createdAt: d(6) },
-    { id: "demo4", title: "Kind of Blue", categoryId: "music", place: "Miles Davis", year: 1959, story: "Still the album I put on when people come over and nobody can agree. Liner notes: https://en.wikipedia.org/wiki/Kind_of_Blue.", link: "", links: ["https://en.wikipedia.org/wiki/Kind_of_Blue", "https://www.youtube.com/watch?v=ylXk1LBvIqU"], imageUrl: "", authorId: "c", authorName: "Third friend", createdAt: d(9) },
-    { id: "demo5", title: "Honest mechanic", categoryId: "services-and-trades", place: "Boulder County", story: "Told me not to fix something. That's how you know.", link: "", imageUrl: "", authorId: "b", authorName: "Another friend", createdAt: d(14) },
-    { id: "demo6", title: "Ninety-second pasta trick", categoryId: "other", place: "Home kitchen", story: "Save a cup of pasta water. Toss everything off the heat. Thank me later.", link: "", imageUrl: "", authorId: "c", authorName: "Third friend", createdAt: d(20) },
+    { id: "demo1", title: "Morning bakery on the square", categoryId: "restaurants", place: "Dijon, France", story: "Get there before 8 and order whatever just came out of the oven. The pain d'épices is the real thing.", links: [], imageUrl: "", authorId: "a", authorName: "Sample friend", createdAt: d(1) },
+    { id: "demo2", title: "Lake loop at sunset", categoryId: "places-to-visit", place: "Waneka Lake, Lafayette CO", story: "An easy walk with the Flatirons going orange behind you. Bring a jacket; it drops ten degrees fast.", links: [], imageUrl: "", authorId: "b", authorName: "Another friend", createdAt: d(3) },
+    { id: "demo3", title: "The Count of Monte Cristo", categoryId: "books", place: "Alexandre Dumas", year: 1844, story: "Twelve hundred pages that read like a weekend. Get the *Robin Buss* translation, **not** the old anonymous one.", links: [], imageUrl: "", authorId: "a", authorName: "Sample friend", createdAt: d(6) },
+    { id: "demo4", title: "Kind of Blue", categoryId: "music", place: "Miles Davis", year: 1959, story: "Still the album I put on when people come over and nobody can agree. Liner notes: https://en.wikipedia.org/wiki/Kind_of_Blue.", links: ["https://en.wikipedia.org/wiki/Kind_of_Blue", "https://www.youtube.com/watch?v=ylXk1LBvIqU"], imageUrl: "", authorId: "c", authorName: "Third friend", createdAt: d(9) },
+    { id: "demo4b", title: "Kind of Blue", categoryId: "music", place: "Miles Davis", year: 1959, story: "Yes. Side one, track one, every Sunday morning.", links: [], imageUrl: "", groupId: "demo4", authorId: "a", authorName: "Sample friend", createdAt: d(8) },
+    { id: "demo5", title: "Honest mechanic", categoryId: "services-and-trades", place: "Boulder County", story: "Told me not to fix something. That's how you know.", links: [], imageUrl: "", authorId: "b", authorName: "Another friend", createdAt: d(14) },
+    { id: "demo6", title: "Ninety-second pasta trick", categoryId: "other", place: "Home kitchen", story: "Save a cup of pasta water. Toss everything off the heat. Thank me later.", links: [], imageUrl: "", authorId: "c", authorName: "Third friend", createdAt: d(20) },
+    { id: "demo7", title: "Count of Monte Cristo (2024 film)", categoryId: "movies-and-tv", place: "", year: 2024, story: "Three hours and it flies by.", links: [], imageUrl: "", authorId: "b", authorName: "Another friend", createdAt: d(4) },
   ];
 }
 
@@ -638,6 +1111,7 @@ if (DEMO) {
   loadDemo();
   render();
   openFromHash();
+  if (location.hash === "#admin") openAdmin();
 } else {
   render();
   startFirebase().catch((e) => showBanner("Error", "Couldn't start Firebase: " + e.message));
