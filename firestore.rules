@@ -5,10 +5,18 @@ rules_version = '2';
 // Paste into Firebase console → Firestore Database → Rules → Publish.
 //
 // Who can do what:
-//   Anyone (no sign-in)  read entries, active categories, profiles
+//   Anyone (no sign-in)  read visible entries, active categories, profiles
 //   Members              post favorites, edit/delete their own, suggest categories
-//   Admin                everything, plus approve categories, manage members,
-//                        and read the matching report
+//   Admin                everything, plus approve categories, manage members and
+//                        people, hide posts, and read the matching report
+//
+// Who is a member: the admin; anyone whose email is in /members; and, when the
+// admin turns on open sign-up (/settings/site openEnrollment), anyone signed in
+// with a verified Google account. Blocked people (/people/{uid} status
+// "blocked") are never members.
+//
+// Hidden posts (hidden == true) are seen only by the admin and their author.
+// A person with status "hidden" can still post, but every new post is hidden.
 //
 // Matching: entries about the same thing share a groupId. The site groups
 // them automatically when someone posts and writes a line to /matchLog,
@@ -31,18 +39,29 @@ service cloud.firestore {
     function isAdmin() {
       return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
+    function personPath() {
+      return /databases/$(database)/documents/people/$(request.auth.uid);
+    }
+    function myStatus() {
+      return exists(personPath()) ? get(personPath()).data.get('status', 'ok') : 'ok';
+    }
+    function openEnrollment() {
+      return exists(/databases/$(database)/documents/settings/site)
+        && get(/databases/$(database)/documents/settings/site).data.get('openEnrollment', false) == true;
+    }
     function isMember() {
       return isAdmin() || (
         signedIn()
         && request.auth.token.email_verified == true
-        && exists(/databases/$(database)/documents/members/$(myEmail()))
+        && myStatus() != 'blocked'
+        && (openEnrollment() || exists(/databases/$(database)/documents/members/$(myEmail())))
       );
     }
     function shortText(v, max) {
       return v is string && v.size() <= max;
     }
     function validEntry(d) {
-      return d.keys().hasOnly(['title', 'categoryId', 'place', 'story', 'link', 'links', 'imageUrl', 'year', 'groupId',
+      return d.keys().hasOnly(['title', 'categoryId', 'place', 'story', 'link', 'links', 'imageUrl', 'year', 'groupId', 'hidden',
                                'authorId', 'authorName', 'createdAt', 'updatedAt'])
         && d.title is string && d.title.size() > 0 && d.title.size() <= 120
         && shortText(d.categoryId, 60)
@@ -53,6 +72,7 @@ service cloud.firestore {
         && (!('links' in d) || (d.links is list && d.links.size() <= 6))
         && shortText(d.imageUrl, 500)
         && (!('groupId' in d) || shortText(d.groupId, 60))
+        && (!('hidden' in d) || d.hidden is bool)
         && shortText(d.authorName, 60)
         && d.updatedAt == request.time;
     }
@@ -99,20 +119,49 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // Favorites.
+    // Favorites. Visible ones are public; hidden ones only the admin and the author see.
+    // Lists must ask for visible posts (hidden == false), one's own, or (admin) all.
     match /entries/{id} {
-      allow read: if true;
+      allow read: if resource.data.get('hidden', false) == false
+        || isAdmin()
+        || (signedIn() && resource.data.authorId == request.auth.uid);
       allow create: if isMember()
         && request.resource.data.authorId == request.auth.uid
         && request.resource.data.createdAt == request.time
+        && request.resource.data.hidden == (myStatus() == 'hidden')
         && validEntry(request.resource.data);
       allow update: if signedIn()
-        && (resource.data.authorId == request.auth.uid || isAdmin())
+        && (isAdmin() || (resource.data.authorId == request.auth.uid
+                          && myStatus() != 'blocked'
+                          && request.resource.data.get('hidden', false) == resource.data.get('hidden', false)))
         && request.resource.data.authorId == resource.data.authorId
         && request.resource.data.createdAt == resource.data.createdAt
         && validEntry(request.resource.data);
       allow delete: if signedIn()
         && (resource.data.authorId == request.auth.uid || isAdmin());
+    }
+
+    // Everyone who has signed in. A person creates their own record with status "ok";
+    // only the admin changes status (ok, hidden, blocked).
+    match /people/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create: if (signedIn() && request.auth.uid == uid
+          && request.resource.data.status == 'ok'
+          && request.resource.data.keys().hasOnly(['name', 'email', 'status', 'joinedAt', 'lastSeen'])
+          && shortText(request.resource.data.name, 60)
+          && shortText(request.resource.data.email, 120))
+        || isAdmin();
+      allow update: if isAdmin() || (signedIn() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'lastSeen'])
+          && shortText(request.resource.data.name, 60));
+      allow delete: if isAdmin();
+    }
+
+    // Site settings: open sign-up on or off. Public so the page knows who may post.
+    match /settings/{id} {
+      allow read: if true;
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['openEnrollment', 'updatedAt']);
     }
 
     // Matching report. Members' browsers add a line when they post;

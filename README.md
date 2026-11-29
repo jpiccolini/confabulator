@@ -135,11 +135,28 @@ categories/{id}   name, status ("active" | "pending"), suggestedBy, suggestedByN
 members/{email}   addedAt, note            ← who may post
 admins/{uid}      role                     ← created by hand, step 5
 profiles/{uid}    displayName, photoURL, updatedAt
+people/{uid}      name, email, status ("ok" | "hidden" | "blocked"), joinedAt, lastSeen   ← made at first sign-in
+settings/site     openEnrollment (true = anyone with a Google account may post)
 matchLog/{id}     type, entryId, groupId, title, matchedTitle, matchedAuthor, reason, score,
                   pairKey, actorId, actorName, reviewed, createdAt   ← admin-only report
 ```
 
 Share links look like `…/#e=<entry id>` and open that favorite directly.
+
+## Who can post, hiding and blocking
+
+- **Open sign-up** (Admin → Who can post): when on, anyone who signs in with Google can post. When off, only the friends listed under "Friends who can always post" can.
+- **People** (Admin): everyone who has signed in, with their post count.
+  - **Hide**: they can still post, but their posts (old and new) are seen only by you and them. They aren't told.
+  - **Block**: they can't post or edit, and all their posts are hidden.
+  - **Delete posts**: removes everything they posted.
+  - Each one can be undone with Unhide or Unblock.
+- **Hide post** on any single post (in its card, admin only).
+- A blocked person could make a new Google account. If that happens, block that one too, or turn open sign-up off.
+
+The Firestore rules enforce all of this: hidden posts can't be read by anyone but you and their author.
+After changing to this version, open the site once signed in as admin: your browser marks older posts as visible
+(they were made before hiding existed) and until then, visitors won't see them.
 
 ## How matching works
 

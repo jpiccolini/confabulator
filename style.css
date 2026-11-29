@@ -229,3 +229,16 @@ dialog::backdrop { background: rgba(20, 23, 28, .55); }
   .card { transition: transform .15s, border-color .15s; }
   .card:hover { transform: translateY(-2px) rotate(-0.3deg); }
 }
+
+/* Hidden posts and people controls */
+.hidden-stamp {
+  position: absolute; left: 14px; bottom: 14px; z-index: 1;
+  font: 500 .66rem var(--mono); text-transform: uppercase; letter-spacing: .1em;
+  color: var(--card); background: var(--muted); padding: 3px 8px; border-radius: 3px;
+}
+.hidden-inline { margin-left: 8px; font: 500 .66rem var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border: 1px dashed var(--muted); border-radius: 3px; padding: 0 5px; }
+.switch { display: flex; gap: 10px; align-items: flex-start; font-size: .92rem; cursor: pointer; }
+.switch input { width: 18px; height: 18px; margin-top: 3px; flex: 0 0 auto; }
+.admin .status-tag { margin-left: 8px; font: 500 .66rem var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--card); background: var(--muted); border-radius: 3px; padding: 1px 6px; }
+.admin li.person-blocked .status-tag { background: var(--red); }
+.admin li.person-hidden, .admin li.person-blocked { border-style: dashed; }

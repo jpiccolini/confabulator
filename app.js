@@ -22,6 +22,9 @@ const S = {
   categories: [],      // [{id, name}]
   pending: [],         // admin only: suggested categories
   members: [],         // admin only: [{id: email, note}]
+  people: [],          // admin only: everyone who has signed in [{id: uid, name, email, status}]
+  openEnrollment: false, // anyone with a Google account may post
+  myStatus: "ok",      // this viewer's status: ok | hidden | blocked
   log: [],             // admin only: the matching report (matchLog collection)
   cat: "all",
   q: "",
@@ -343,21 +346,25 @@ async function startFirebase() {
     },
     (err) => showBanner("Error", "Couldn't load categories: " + err.message)
   );
-  fb.onSnapshot(
-    fb.query(fb.collection(db, "entries"), fb.orderBy("createdAt", "desc"), fb.limit(500)),
+  // Entries come from up to three lists, merged: visible posts (everyone),
+  // your own posts (including hidden ones), and every post (admin only).
+  const listen = (key, q) => fb.onSnapshot(q,
     (snap) => {
-      S.entries = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
-      render();
-      refreshOpenDialogs();
-      openFromHash();
+      SRC[key] = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data({ serverTimestamps: "estimate" }) }]));
+      mergeEntries();
     },
-    (err) => showBanner("Error", "Couldn't load favorites: " + err.message)
-  );
+    (err) => { if (key === "pub") showBanner("Error", "Couldn't load favorites: " + err.message); else console.warn(key, err.message); });
+  listen("pub", fb.query(fb.collection(db, "entries"), fb.where("hidden", "==", false), fb.limit(1000)));
+  fb.onSnapshot(fb.doc(db, "settings", "site"),
+    (snap) => { S.openEnrollment = !!snap.data()?.openEnrollment; recomputeMember(); render(); if ($("#admin").open) renderAdmin(); },
+    () => {});
 
   let adminUnsubs = [];
   authMod.onAuthStateChanged(auth, async (user) => {
     adminUnsubs.forEach((u) => u());
     adminUnsubs = [];
+    delete SRC.own; delete SRC.all;
+    S.myStatus = "ok"; S.people = []; S.onList = false;
     S.user = user;
     S.isAdmin = false;
     S.isMember = false;
@@ -367,8 +374,22 @@ async function startFirebase() {
     if (user) {
       try {
         S.isAdmin = (await fb.getDoc(fb.doc(db, "admins", user.uid))).exists();
-        S.isMember = S.isAdmin || (await fb.getDoc(fb.doc(db, "members", (user.email || "").toLowerCase()))).exists();
+        S.onList = (await fb.getDoc(fb.doc(db, "members", (user.email || "").toLowerCase()))).exists();
       } catch (e) { console.warn(e); }
+      // Your own record: created the first time you sign in; your status decides what you may do.
+      try {
+        const ref = fb.doc(db, "people", user.uid);
+        const me = await fb.getDoc(ref);
+        if (me.exists()) {
+          S.myStatus = me.data().status || "ok";
+          fb.updateDoc(ref, { name: myName(), lastSeen: fb.serverTimestamp() }).catch(() => {});
+        } else {
+          await fb.setDoc(ref, { name: myName(), email: (user.email || "").toLowerCase().slice(0, 120), status: "ok",
+                                 joinedAt: fb.serverTimestamp(), lastSeen: fb.serverTimestamp() });
+        }
+      } catch (e) { console.warn("people", e.message); }
+      recomputeMember();
+      adminUnsubs.push(listen("own", fb.query(fb.collection(db, "entries"), fb.where("authorId", "==", user.uid))));
       // Keep the public display name current.
       fb.setDoc(fb.doc(db, "profiles", user.uid), {
         displayName: myName(),
@@ -385,6 +406,10 @@ async function startFirebase() {
         adminUnsubs.push(fb.onSnapshot(fb.collection(db, "members"),
           (snap) => { S.members = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => a.id.localeCompare(b.id)); refresh(); }
         ));
+        adminUnsubs.push(listen("all", fb.query(fb.collection(db, "entries"), fb.limit(2000))));
+        adminUnsubs.push(fb.onSnapshot(fb.collection(db, "people"),
+          (snap) => { S.people = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })); refresh(); },
+          (err) => console.warn("people", err.message)));
         adminUnsubs.push(fb.onSnapshot(
           fb.query(fb.collection(db, "matchLog"), fb.orderBy("createdAt", "desc"), fb.limit(300)),
           (snap) => { S.log = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })); refresh(); },
@@ -392,9 +417,35 @@ async function startFirebase() {
         ));
       }
     }
-    render();
+    mergeEntries();
     if (S.isAdmin && location.hash === "#admin" && !$("#admin").open) openAdmin();
   });
+}
+
+// Entry lists by source; S.entries is their union.
+const SRC = {};
+let backfilled = false;
+function mergeEntries() {
+  const all = new Map();
+  for (const key of ["pub", "own", "all"]) for (const [id, e] of SRC[key] || []) all.set(id, e);
+  S.entries = [...all.values()].sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
+  render();
+  refreshOpenDialogs();
+  openFromHash();
+  // Posts made before hiding existed have no "hidden" field, so the public list can't see them.
+  // The admin's browser marks them visible once.
+  if (S.isAdmin && SRC.all && !backfilled) {
+    backfilled = true;
+    const old = [...SRC.all.values()].filter((e) => !("hidden" in e));
+    if (old.length) {
+      toast(`Making ${old.length} older posts visible to everyone…`);
+      Promise.all(old.map((e) => updateEntry(e.id, { hidden: false }).catch((err) => console.warn(e.id, err.message))));
+    }
+  }
+}
+
+function recomputeMember() {
+  S.isMember = S.isAdmin || (!!S.user && S.myStatus !== "blocked" && (S.onList || S.openEnrollment));
 }
 
 async function signIn() {
@@ -412,7 +463,7 @@ async function signIn() {
 const now = () => (DEMO ? new Date() : fb.serverTimestamp());
 
 async function addEntry(data) {
-  const full = { ...data, authorId: S.user.uid, authorName: myName(), createdAt: now(), updatedAt: now() };
+  const full = { ...data, hidden: S.myStatus === "hidden", authorId: S.user.uid, authorName: myName(), createdAt: now(), updatedAt: now() };
   if (DEMO) {
     const id = "local" + Math.random().toString(36).slice(2, 9);
     S.entries.unshift({ id, ...full });
@@ -534,6 +585,46 @@ async function plusOne(g, note) {
   report("plus-one", `${myName()} gave a +1 to “${lead.title}”${note.trim() ? `: ${note.trim()}` : ""}`, entryUrl(id));
 }
 
+// A small marker on hidden posts, for the two people who can see them.
+function hiddenTag(x) {
+  if (!x.hidden) return null;
+  const text = S.isAdmin ? "hidden" : `hidden: only you and ${site.ownerName} can see this`;
+  return h("span", { class: "hidden-inline", title: "Not shown to other visitors" }, text);
+}
+
+// Admin: hide or show one post.
+async function setPostHidden(id, hidden) {
+  await updateEntry(id, { hidden });
+}
+
+// Admin: change a person's status. "hidden" and "blocked" hide all their posts; "ok" shows them again.
+async function setPersonStatus(person, status) {
+  if (DEMO) {
+    const p = S.people.find((x) => x.id === person.id);
+    if (p) p.status = status; else S.people.push({ ...person, status });
+  } else {
+    await fb.setDoc(fb.doc(db, "people", person.id), { status }, { merge: true });
+  }
+  const hide = status !== "ok";
+  for (const e of S.entries.filter((x) => x.authorId === person.id && !!x.hidden !== hide)) await updateEntry(e.id, { hidden: hide });
+  renderAdmin();
+}
+
+// Admin: delete every post by one person.
+async function deleteAllPosts(person) {
+  for (const e of S.entries.filter((x) => x.authorId === person.id)) await deleteEntry(e.id);
+  renderAdmin();
+}
+
+// Everyone who has signed in, plus older authors who haven't signed in since people records began.
+function peopleRows() {
+  const rows = new Map(S.people.map((p) => [p.id, { ...p }]));
+  for (const e of S.entries) if (!rows.has(e.authorId)) rows.set(e.authorId, { id: e.authorId, name: e.authorName, email: "", status: "ok", noRecord: true });
+  for (const r of rows.values()) r.posts = S.entries.filter((e) => e.authorId === r.id).length;
+  const rank = { blocked: 0, hidden: 1, ok: 2 };
+  return [...rows.values()].sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || ms(b.joinedAt) - ms(a.joinedAt));
+}
+
 // Admin: take one entry out of its group. If it's the entry the others are keyed to,
 // the others move to a new key so they stay together.
 async function splitOut(entryId) {
@@ -619,10 +710,12 @@ function renderBanner() {
   const freshNote = fresh ? ` ${fresh} new since your last visit, marked NEW.` : "";
   if (DEMO) {
     showBanner("Demo mode", "Sample favorites, and you're a sample admin. Posts stay in this tab only. Paste your Firebase settings into config.js to go live.");
+  } else if (S.user && S.myStatus === "blocked") {
+    showBanner("Read only", "Posting is turned off for this account. You can still browse.");
   } else if (S.user && !S.isMember) {
     showBanner("Almost in", `You're signed in as ${S.user.email}. Ask ${site.ownerName} to add that address so you can post.`);
   } else if (!S.user) {
-    showBanner("Welcome", "These are favorites from a circle of friends, each with the story behind it. Browse freely. Friends on the list can sign in with Google to add their own." + freshNote);
+    showBanner("Welcome", "These are favorites from a circle of friends, each with the story behind it. Browse freely. " + (S.openEnrollment ? "Sign in with Google to add your own." : "Friends on the list can sign in with Google to add their own.") + freshNote);
   } else if (fresh) {
     showBanner("Since you were here", freshNote.trim());
   } else {
@@ -697,6 +790,7 @@ function card(g) {
     h("span", { class: "postmark", "aria-hidden": "true" }, catName(t.categoryId)),
     n > 1 ? h("span", { class: "count-stamp", title: `${n} friends recommend this` }, `×${n}`) : null,
     fresh ? h("span", { class: "new-stamp" }, "New") : null,
+    g.list.every((x) => x.hidden) ? h("span", { class: "hidden-stamp" }, "Hidden") : null,
   );
 }
 
@@ -763,13 +857,16 @@ function drawDetail(key, focusId) {
         if (!confirmDel) { confirmDel = true; ev.target.textContent = "Click again to delete"; return; }
         try { await deleteEntry(x.id); toast("Deleted"); } catch (err) { toast(err.message); }
       } }, "Delete") : null,
+      S.isAdmin ? h("button", { class: "btn small ghost", title: "Admin: only you and the author will see it",
+        onclick: async () => { try { await setPostHidden(x.id, !x.hidden); toast(x.hidden ? "Post visible again" : "Post hidden"); } catch (err) { toast(err.message); } } },
+        x.hidden ? "Show post" : "Hide post") : null,
       S.isAdmin && g.list.length > 1 ? h("button", { class: "btn small ghost", title: "Admin: this isn't the same thing",
         onclick: async () => { try { await splitOut(x.id); toast("Split out"); } catch (err) { toast(err.message); } } }, "Split out") : null,
     ];
   };
   const byline = (x) => h("div", { class: "from" },
     h("a", { href: "#", onclick: (ev) => { ev.preventDefault(); dlg.close(); S.person = x.authorId; render(); } }, x.authorName),
-    ` · ${fmtDate(x.createdAt)}`, isNew(x) ? h("span", { class: "new-inline" }, "new") : null);
+    ` · ${fmtDate(x.createdAt)}`, isNew(x) ? h("span", { class: "new-inline" }, "new") : null, hiddenTag(x));
 
   // The +1 box, for members who haven't recommended this yet.
   const note = h("input", { maxlength: String(SHORT_NOTE), placeholder: "Add a few words (optional)", "aria-label": "Note with your +1" });
@@ -800,7 +897,7 @@ function drawDetail(key, focusId) {
       nods.length ? h("section", { class: "nods" },
         h("h3", {}, nods.length === 1 ? "Also recommended by" : `Also recommended by ${nods.length} friends`),
         h("ul", {}, nods.map((x) => h("li", { id: "take-" + x.id, class: x.id === focusId ? "focus" : "" },
-          h("span", {}, h("b", {}, x.authorName), x.story ? h("span", {}, " — ", richText(x.story)) : " +1"),
+          h("span", {}, h("b", {}, x.authorName), x.story ? h("span", {}, " — ", richText(x.story)) : " +1", hiddenTag(x)),
           h("span", { class: "row" }, controls(x)))))) : null,
 
       plusBox,
@@ -1065,7 +1162,35 @@ function renderAdmin() {
         renderAdmin();
       }) }, `Add ${missingStarters.length} starter categories`)) : null,
 
-    h("h3", {}, `Friends who can post (${S.members.length})`),
+    h("h3", {}, "Who can post"),
+    h("label", { class: "switch" },
+      Object.assign(h("input", { type: "checkbox", onchange: live(async (ev) => {
+        await fb.setDoc(fb.doc(db, "settings", "site"), { openEnrollment: ev.target.checked, updatedAt: fb.serverTimestamp() });
+        toast(ev.target.checked ? "Anyone with a Google account can now post" : "Only friends on the list can post now");
+      }) }), { checked: S.openEnrollment }),
+      h("span", {}, h("b", {}, "Open sign-up: "), "anyone who signs in with Google can post. Off: only the friends listed below.")),
+
+    h("h3", {}, `People (${peopleRows().length})`),
+    h("p", { class: "hint" }, "Hide keeps someone posting, but only you and they see their posts. Block stops posting and hides everything they posted. Both can be undone."),
+    h("ul", {}, peopleRows().map((p) => {
+      let confirmDel = false;
+      const me = S.user && p.id === S.user.uid;
+      return h("li", { class: p.status !== "ok" ? "person-" + p.status : "" },
+        h("span", {}, h("b", {}, p.name || "Someone"), p.email ? ` · ${p.email}` : "", ` · ${p.posts} post${p.posts === 1 ? "" : "s"}`,
+          p.status !== "ok" ? h("span", { class: "status-tag" }, p.status) : null,
+          p.noRecord ? h("span", { class: "why" }, " · hasn't signed in since sign-up tracking began") : null),
+        me ? h("span", { class: "why" }, "you") : h("span", { class: "row" },
+          p.status === "hidden" ? h("button", { class: "btn small", onclick: act(() => setPersonStatus(p, "ok").then(() => toast(`${p.name}'s posts are visible again`))) }, "Unhide")
+            : p.status !== "blocked" ? h("button", { class: "btn small", onclick: act(() => setPersonStatus(p, "hidden").then(() => toast(`${p.name} is hidden`))) }, "Hide") : null,
+          p.status === "blocked" ? h("button", { class: "btn small", onclick: act(() => setPersonStatus(p, "ok").then(() => toast(`${p.name} is unblocked`))) }, "Unblock")
+            : h("button", { class: "btn small danger", onclick: act(() => setPersonStatus(p, "blocked").then(() => toast(`${p.name} is blocked`))) }, "Block"),
+          p.posts ? h("button", { class: "btn small danger", onclick: act(async (ev) => {
+            if (!confirmDel) { confirmDel = true; ev.target.textContent = `Click again to delete ${p.posts}`; return; }
+            await deleteAllPosts(p); toast("Deleted");
+          }) }, "Delete posts") : null));
+    })),
+
+    h("h3", {}, `Friends who can always post (${S.members.length})`),
     h("form", { class: "row", onsubmit: live(async (ev) => {
       const email = emailInput.value.trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast("Enter a full email address."); return; }
@@ -1088,6 +1213,11 @@ $("#admin").addEventListener("submit", (e) => e.preventDefault());
 function loadDemo() {
   S.user = { uid: "me", displayName: "You (demo)", email: "you@example.com", photoURL: "" };
   S.isAdmin = S.isMember = true;
+  S.people = [
+    { id: "a", name: "Sample friend", email: "sample@example.com", status: "ok", joinedAt: new Date(Date.now() - 20 * 864e5) },
+    { id: "b", name: "Another friend", email: "another@example.com", status: "ok", joinedAt: new Date(Date.now() - 15 * 864e5) },
+    { id: "c", name: "Third friend", email: "third@example.com", status: "ok", joinedAt: new Date(Date.now() - 10 * 864e5) },
+  ];
   S.categories = ["Restaurants", "Places to visit", "Books", "Music", "Movies & TV", "Podcasts", "Services & trades", "Other"]
     .map((n) => ({ id: slug(n), name: n }));
   const d = (days) => new Date(Date.now() - days * 864e5);
