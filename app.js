@@ -419,6 +419,12 @@ async function startFirebase() {
     }
     mergeEntries();
     if (S.isAdmin && location.hash === "#admin" && !$("#admin").open) openAdmin();
+    if (user && afterSignIn) {
+      const then = afterSignIn; afterSignIn = null;
+      if (!S.isMember) toast(S.myStatus === "blocked" ? "Posting is turned off for this account." : `You're signed in. Ask ${site.ownerName} to add ${user.email} so you can post.`);
+      else if (then === "add") openEditor();
+      else openDetail(then);
+    }
   });
 }
 
@@ -448,8 +454,11 @@ function recomputeMember() {
   S.isMember = S.isAdmin || (!!S.user && S.myStatus !== "blocked" && (S.onList || S.openEnrollment));
 }
 
-async function signIn() {
+// What to do once sign-in finishes: "add" opens the form, a group key opens that card for a +1.
+let afterSignIn = null;
+async function signIn(then = null) {
   if (DEMO) { toast("Demo mode: you're already signed in as a sample admin."); return; }
+  afterSignIn = then;
   try {
     await fb.signInWithPopup(auth, new fb.GoogleAuthProvider());
   } catch (e) {
@@ -687,7 +696,9 @@ const unreviewed = () => S.log.filter((l) => !l.reviewed).length;
 function renderAccount() {
   const nav = $("#acct");
   if (!S.user) {
-    nav.replaceChildren(h("button", { class: "btn primary", onclick: signIn }, "Sign in with Google"));
+    nav.replaceChildren(
+      h("button", { class: "btn primary", onclick: () => signIn("add"), title: "Sign in with Google, then add your favorite" }, "+ Add your favorite"),
+      h("button", { class: "btn ghost", onclick: () => signIn() }, "Sign in with Google"));
     return;
   }
   const me = h("span", { class: "me" },
@@ -715,7 +726,11 @@ function renderBanner() {
   } else if (S.user && !S.isMember) {
     showBanner("Almost in", `You're signed in as ${S.user.email}. Ask ${site.ownerName} to add that address so you can post.`);
   } else if (!S.user) {
-    showBanner("Welcome", "These are favorites from a circle of friends, each with the story behind it. Browse freely. " + (S.openEnrollment ? "Sign in with Google to add your own." : "Friends on the list can sign in with Google to add their own.") + freshNote);
+    showBanner("Welcome",
+      h("span", {}, "Favorites from a circle of friends, each with the story behind it. ",
+        h("strong", {}, S.openEnrollment ? "Got one to share? Sign in with Google and add it. It takes a minute." : "Friends on the list can sign in with Google and add their own."),
+        freshNote),
+      h("button", { class: "btn primary banner-cta", onclick: () => signIn("add") }, "Sign in with Google to add yours"));
   } else if (fresh) {
     showBanner("Since you were here", freshNote.trim());
   } else {
@@ -800,7 +815,7 @@ function renderGrid() {
   if (!list.length) {
     const msg = S.entries.length
       ? "Nothing matches. Try another category or clear the search."
-      : S.isMember ? "No favorites yet. Add the first one." : "No favorites posted yet.";
+      : S.isMember ? "No favorites yet. Add the first one." : !S.user ? "No favorites posted yet. Sign in with Google to add the first one." : "No favorites posted yet.";
     grid.replaceChildren(h("div", { class: "empty" }, msg));
   } else {
     grid.replaceChildren(...list.map(card));
@@ -873,7 +888,10 @@ function drawDetail(key, focusId) {
   const plusBox = S.isMember && !iAmIn ? h("form", { class: "plusone", onsubmit: async (ev) => {
     ev.preventDefault();
     try { await plusOne(g, note.value); toast("+1 added"); } catch (err) { toast(err.message); }
-  } }, h("button", { class: "btn primary", type: "submit" }, "+1, me too"), note) : null;
+  } }, h("button", { class: "btn primary", type: "submit" }, "+1, me too"), note)
+    : !S.user && !DEMO ? h("div", { class: "plusone" }, h("span", {}, "Love this one too?"),
+        h("button", { class: "btn primary", onclick: () => { dlg.close(); signIn(g.key); } }, "Sign in with Google to +1 it"))
+    : null;
 
   const links = groupLinks(g);
   dlg.replaceChildren(
