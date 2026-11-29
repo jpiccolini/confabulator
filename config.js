@@ -37,7 +37,7 @@ export const site = {
 //    Paste the hub's web address once it's live, like "https://project-hub.onrender.com".
 //    Leave blank and the site works exactly as before, with no button.
 export const projectHub = {
-  url: "",
+  url: "https://project-hub-ywwu.onrender.com",
   site: "confabulator",   // must match this site's id in the hub's site list
 };
 
