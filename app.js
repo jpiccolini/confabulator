@@ -697,7 +697,7 @@ function renderAccount() {
   const nav = $("#acct");
   if (!S.user) {
     nav.replaceChildren(
-      h("button", { class: "btn primary", onclick: () => signIn("add"), title: "Sign in with Google, then add your favorite" }, "+ Add your favorite"),
+      h("button", { class: "btn primary top-add", onclick: () => signIn("add"), title: "Sign in with Google, then add your favorite" }, "+ Add your favorite"),
       h("button", { class: "btn ghost", onclick: () => signIn() }, "Sign in with Google"));
     return;
   }
@@ -706,7 +706,7 @@ function renderAccount() {
     S.user.displayName || S.user.email);
   const waiting = S.pending.length + unreviewed();
   nav.replaceChildren(...[
-    S.isMember ? h("button", { class: "btn primary", onclick: () => openEditor() }, "Add a favorite") : null,
+    S.isMember ? h("button", { class: "btn primary top-add", onclick: () => openEditor() }, "+ Add a favorite") : null,
     h("button", { class: "btn ghost", onclick: () => { S.person = S.user.uid; render(); } }, "Mine"),
     S.isAdmin ? h("button", { class: "btn", onclick: openAdmin }, waiting ? `Admin (${waiting})` : "Admin") : null,
     me,
@@ -728,7 +728,7 @@ function renderBanner() {
   } else if (!S.user) {
     showBanner("Welcome",
       h("span", {}, "Favorites from a circle of friends, each with the story behind it. ",
-        h("strong", {}, S.openEnrollment ? "Got one to share? Sign in with Google and add it. It takes a minute." : "Friends on the list can sign in with Google and add their own."),
+        h("strong", {}, S.openEnrollment ? "Got one to share? Sign in with Google and add it. It takes a minute." : "Friends are invited to sign in with Google and add their own favorites."),
         freshNote),
       h("button", { class: "btn primary banner-cta", onclick: () => signIn("add") }, "Sign in with Google to add yours"));
   } else if (fresh) {
@@ -741,10 +741,12 @@ function renderBanner() {
 function renderChips() {
   const used = new Set(S.entries.map((e) => e.categoryId));
   const cats = S.categories.filter((c) => used.has(c.id));
+  const groups = buildGroups();
+  const count = (id) => groups.filter((g) => id === "all" || g.head.categoryId === id).length;
   const chip = (id, label) => h("button", {
     class: "chip", "aria-pressed": String(S.cat === id),
-    onclick: () => { S.cat = id; render(); },
-  }, label);
+    onclick: () => { S.cat = id; render(); scrollTo({ top: 0, behavior: "smooth" }); },
+  }, h("span", {}, label), h("span", { class: "n" }, count(id)));
   $("#chips").replaceChildren(chip("all", "Everything"), ...cats.map((c) => chip(c.id, c.name)));
 
   const pf = $("#personFilter");
@@ -770,6 +772,49 @@ function filteredGroups() {
     az: (a, b) => normTitle(a.head.title).localeCompare(normTitle(b.head.title)),
   }[S.sort] || ((a, b) => b.latest - a.latest);
   return groups.sort(order);
+}
+
+// A round postmark: the category curves around the top of the ring, the site name around
+// the bottom, and the month and year of the first post sit in the middle like a cancellation date.
+// Built with SVG elements and textContent, so a category name can never inject markup.
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs = {}, text) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (text != null) el.textContent = text;
+  return el;
+}
+let stampCount = 0;
+function postmark(category, when) {
+  const id = "pm" + (++stampCount);
+  const label = String(category).toUpperCase();
+  // Shrink long names so they always fit on the top arc (about 105 units long).
+  const size = Math.min(10, 100 / (Math.max(label.length, 4) * 0.72)).toFixed(2);
+  const d = toDate(when) || new Date();
+  const month = d.toLocaleDateString("en-US", { month: "short" }).toUpperCase();
+  const svg = sv("svg", { class: "postmark", viewBox: "0 0 100 100", "aria-hidden": "true", focusable: "false" });
+  svg.append(
+    sv("defs", {},),
+    sv("circle", { cx: 50, cy: 50, r: 47, class: "pm-fill" }),
+    sv("circle", { cx: 50, cy: 50, r: 46, class: "pm-ring pm-outer" }),
+    sv("circle", { cx: 50, cy: 50, r: 28, class: "pm-ring" }),
+  );
+  const defs = svg.firstChild;
+  defs.append(
+    // Lettering sits in the band between the rings (radius 28 to 46).
+    sv("path", { id: id + "t", d: "M 15,50 A 35,35 0 0,1 85,50" }),   // over the top: letters stand outward
+    sv("path", { id: id + "b", d: "M 11,50 A 39,39 0 0,0 89,50" }),   // under the bottom: letters stand inward
+  );
+  const top = sv("text", { class: "pm-text", "font-size": size });
+  const tp = sv("textPath", { href: "#" + id + "t", startOffset: "50%", "text-anchor": "middle" }, label);
+  top.append(tp);
+  const bottom = sv("text", { class: "pm-text pm-small", "font-size": "7" });
+  bottom.append(sv("textPath", { href: "#" + id + "b", startOffset: "50%", "text-anchor": "middle" }, "★ " + site.name.toUpperCase() + " ★"));
+  svg.append(top, bottom,
+    sv("text", { x: 50, y: 50, class: "pm-date", "text-anchor": "middle" }, month),
+    sv("text", { x: 50, y: 61, class: "pm-date pm-year", "text-anchor": "middle" }, String(d.getFullYear())),
+  );
+  return svg;
 }
 
 // Striped placeholder with the first letter, used when there's no photo or it won't load.
@@ -802,8 +847,8 @@ function card(g) {
       metaLine(t) ? h("div", { class: "place" }, metaLine(t)) : null,
       e.story ? h("p", { class: "excerpt" }, plainText(e.story)) : null,
       h("div", { class: "from" }, from)),
-    h("span", { class: "postmark", "aria-hidden": "true" }, catName(t.categoryId)),
-    n > 1 ? h("span", { class: "count-stamp", title: `${n} friends recommend this` }, `×${n}`) : null,
+    postmark(catName(t.categoryId), g.list[0].createdAt),
+    n > 1 ? h("span", { class: "count-stamp", title: `${n} friends recommend this` }, `×${n} friends`) : null,
     fresh ? h("span", { class: "new-stamp" }, "New") : null,
     g.list.every((x) => x.hidden) ? h("span", { class: "hidden-stamp" }, "Hidden") : null,
   );
@@ -825,7 +870,21 @@ function renderGrid() {
   $("#count").textContent = `${things} favorites from ${people} ${people === 1 ? "friend" : "friends"}`;
 }
 
+// The side panel's add button and invitation line.
+function renderSide() {
+  const btn = $("#sideAdd"), note = $("#sideNote");
+  const blocked = S.user && S.myStatus === "blocked";
+  btn.hidden = !!blocked || (S.user && !S.isMember);
+  btn.onclick = () => (S.isMember ? openEditor() : signIn("add"));
+  note.textContent = blocked ? "Posting is turned off for this account."
+    : S.isMember ? "Share a place, a book, a song, a person you trust, and the story behind it."
+    : S.user ? `Ask ${site.ownerName} to add ${S.user.email} so you can post.`
+    : S.openEnrollment ? "Anyone with a Google account can sign in and add a favorite."
+    : "Friends are invited to sign in with Google and add their own favorites.";
+}
+
 function render() {
+  renderSide();
   renderAccount();
   renderBanner();
   renderChips();

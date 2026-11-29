@@ -131,16 +131,22 @@ a { color: var(--navy); }
 
 /* Postmark */
 .postmark {
-  position: absolute; top: 12px; right: 12px; z-index: 1;
-  width: 74px; height: 74px; border-radius: 50%;
-  border: 2px solid var(--red); color: var(--red);
-  display: grid; place-items: center; text-align: center;
-  font: 500 .54rem/1.15 var(--mono); text-transform: uppercase; letter-spacing: .03em;
-  padding: 10px; transform: rotate(-12deg); overflow-wrap: anywhere;
-  background: color-mix(in srgb, var(--card) 80%, transparent);
-  box-shadow: inset 0 0 0 4px color-mix(in srgb, var(--card) 80%, transparent), inset 0 0 0 5px var(--red);
+  position: absolute; top: 10px; right: 10px; z-index: 1;
+  width: 84px; height: 84px; transform: rotate(-11deg);
+  color: var(--red); opacity: .9; overflow: visible;
+  filter: url(#ink);
 }
-.card .pic ~ .postmark, .card .nopic ~ .postmark { top: 12px; }
+.postmark .pm-fill { fill: color-mix(in srgb, var(--card) 82%, transparent); }
+.postmark .pm-ring { fill: none; stroke: currentColor; stroke-width: 1.6; }
+.postmark .pm-outer { stroke-width: 2.6; stroke-dasharray: 210 4 30 3; }
+.postmark .pm-text { fill: currentColor; font-family: var(--mono); font-weight: 500; letter-spacing: .08em; }
+.postmark .pm-small { font-size: 6.5px; letter-spacing: .14em; }
+.postmark .pm-date { fill: currentColor; font: 700 12px var(--display); letter-spacing: .04em; }
+.postmark .pm-year { font: 500 9px var(--mono); letter-spacing: .1em; }
+@media (prefers-reduced-motion: no-preference) {
+  .card .postmark { transition: transform .2s; }
+  .card:hover .postmark { transform: rotate(-6deg) scale(1.04); }
+}
 
 /* Several friends, one thing: a stacked postcard with a count stamp */
 .card.stack { box-shadow: 5px 5px 0 -1px var(--card), 5px 5px 0 0 var(--line), 10px 10px 0 -1px var(--card), 10px 10px 0 0 var(--line); margin: 0 10px 10px 0; }
@@ -246,3 +252,144 @@ dialog::backdrop { background: rgba(20, 23, 28, .55); }
 .admin .status-tag { margin-left: 8px; font: 500 .66rem var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--card); background: var(--muted); border-radius: 3px; padding: 1px 6px; }
 .admin li.person-blocked .status-tag { background: var(--red); }
 .admin li.person-hidden, .admin li.person-blocked { border-style: dashed; }
+
+/* ============================================================
+   NIGHT ATLAS JOURNAL — the current look (Nov 2026)
+   A dark field notebook: deep green paper, cream ink, coral stamps,
+   sage notes. Category tabs in a side panel; favorites pinned like
+   photos with a strip of tape. These rules come last, so they win.
+   ============================================================ */
+:root, :root:not([data-x]) {
+  --paper: #10201C;     /* page */
+  --card: #182C27;      /* cards and dialogs */
+  --side: #0A1613;      /* side panel */
+  --ink: #EDE6D6;       /* text */
+  --navy: #F3ECDD;      /* headings */
+  --red: #E8875C;       /* coral: stamps, primary buttons */
+  --on-red: #10201C;
+  --mustard: #E9B949;   /* gold: NEW, banners */
+  --teal: #9CC5A1;      /* sage: places, years, labels */
+  --muted: #B3BDB5;
+  --line: #2E4740;
+  color-scheme: dark;
+}
+body { background: var(--paper); color: var(--ink); }
+a { color: var(--teal); }
+
+/* Shell: side panel + page */
+.shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 100vh; }
+.side {
+  background: var(--side); border-right: 1px solid var(--line);
+  padding: 32px 0 28px 24px; display: flex; flex-direction: column; gap: 26px;
+  position: sticky; top: 0; height: 100vh; box-sizing: border-box; overflow-y: auto;
+}
+.side .brand { padding-right: 22px; gap: 8px; }
+.side .brand-name { font: 700 2.1rem/1 var(--display); color: var(--navy); }
+.side .brand-tag { font: italic 500 1rem/1.35 var(--display); color: var(--muted); }
+.tabs { display: flex; flex-direction: column; gap: 4px; }
+.tabs .chip {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%;
+  text-align: left; border: 0; border-radius: 8px 0 0 8px; padding: 10px 18px 10px 14px;
+  background: transparent; color: var(--ink); font: 500 .78rem var(--mono); letter-spacing: .06em; text-transform: uppercase;
+}
+.tabs .chip:hover { background: color-mix(in srgb, var(--card) 70%, transparent); }
+.tabs .chip[aria-pressed="true"] { background: var(--paper); color: var(--red); border: 0; }
+.tabs .chip .n { opacity: .65; font-size: .72rem; }
+.side-cta { margin-top: auto; padding-right: 22px; display: grid; gap: 10px; }
+.side-cta p { margin: 0; font-size: .86rem; line-height: 1.45; color: var(--muted); }
+.btn.wide { width: 100%; padding: 11px 14px; }
+
+/* Buttons */
+.btn { border-color: var(--line); color: var(--ink); }
+.btn:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); border-color: var(--muted); }
+.btn.primary { background: var(--red); border-color: var(--red); color: var(--on-red); border-radius: 999px; }
+.btn.primary:hover { filter: brightness(1.08); background: var(--red); }
+.btn.ghost { border-color: transparent; }
+.btn.danger { border-color: var(--red); color: var(--red); }
+
+/* Top bar: search and account */
+.page { min-width: 0; display: flex; flex-direction: column; }
+.top {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 18px 44px; background: transparent; border-bottom: 1px solid var(--line);
+}
+.top .search { flex: 1 1 280px; max-width: 520px; }
+.search input { background: var(--card); border-color: var(--line); color: var(--ink); border-radius: 999px; padding: 10px 18px; }
+.me { color: var(--ink); }
+@media (min-width: 861px) { .top-add { display: none; } }  /* the side panel has it */
+
+/* Notebook heading and banner */
+.notebook { padding: 22px 44px 40px; display: grid; gap: 18px; }
+.notebook-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.notebook-head h1 { margin: 0; font: 700 1.9rem var(--display); color: var(--navy); }
+.viewbar label { color: var(--muted); }
+.viewbar select { background: var(--card); color: var(--ink); border-color: var(--line); }
+.banner { margin-top: 0; border-color: color-mix(in srgb, var(--mustard) 60%, transparent); background: color-mix(in srgb, var(--mustard) 9%, var(--card)); color: var(--ink); }
+
+/* Masonry of pinned cards */
+.grid { display: block; columns: 3 280px; column-gap: 30px; padding-block: 16px 24px; }
+.grid .empty { column-span: all; }
+.card {
+  break-inside: avoid; margin: 0 0 34px; display: block;
+  background: var(--card); border: 0; border-radius: 2px; padding: 14px 14px 4px;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, .35), 0 12px 24px rgba(0, 0, 0, .35);
+  transform: rotate(-1deg);
+}
+.card:nth-child(3n+2) { transform: rotate(.8deg); }
+.card:nth-child(3n) { transform: rotate(-.4deg); }
+.card::after { content: none; }
+.card::before { /* tape */
+  content: ""; position: absolute; top: -11px; left: 50%; width: 92px; height: 22px; margin-left: -46px;
+  background: color-mix(in srgb, var(--red) 45%, transparent); transform: rotate(-3deg); z-index: 2;
+}
+.card:hover { border: 0; }
+.card .pic, .card .nopic { border-radius: 0; aspect-ratio: 4 / 3; }
+.card .nopic {
+  background: repeating-linear-gradient(-45deg, #24403A 0 14px, #1D3530 14px 28px);
+  color: color-mix(in srgb, var(--ink) 30%, transparent);
+}
+.card .body { padding: 14px 6px 16px; }
+.card h3 { color: var(--navy); padding-right: 0; }
+.place { color: var(--teal); }
+.excerpt { font: italic 500 1.05rem/1.45 var(--display); color: var(--ink); -webkit-line-clamp: 4; }
+.from { color: var(--muted); }
+.postmark { top: 20px; right: 20px; }
+.count-stamp { top: 22px; left: 22px; background: var(--red); color: var(--on-red); font: 700 .92rem var(--display); padding: 5px 9px; transform: rotate(-5deg); }
+.card .new-stamp, .card.stack .new-stamp { top: auto; bottom: 14px; left: auto; right: 14px; background: var(--paper); }
+.card.stack { box-shadow: 6px 6px 0 -1px var(--card), 6px 6px 0 0 var(--line), 0 12px 24px rgba(0, 0, 0, .35); margin: 0 6px 40px 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .card { transition: transform .2s ease, box-shadow .2s ease; }
+  .card:hover { transform: rotate(0deg) translateY(-3px); }
+}
+
+/* Dialogs and forms */
+dialog.sheet { background: var(--card); color: var(--ink); border-color: var(--line); }
+.sheet h2 { color: var(--navy); }
+.story { font: 400 1.02rem/1.6 var(--body); }
+.form input, .form select, .form textarea, .admin input { background: var(--paper); color: var(--ink); border-color: var(--line); }
+.form label { color: var(--muted); }
+.fmtbtn { background: var(--paper); color: var(--ink); border-color: var(--line); }
+.plusone { border-color: var(--teal); }
+.plusone input { background: var(--paper); color: var(--ink); border-color: var(--line); }
+.together { color: var(--teal); }
+.admin li { border-color: var(--line); }
+.toast { background: var(--ink); color: var(--paper); }
+.foot { padding: 16px 44px 32px; border-top: 1px solid var(--line); color: var(--muted); }
+
+/* Phones and narrow windows: the side panel becomes a header with scrolling tabs */
+@media (max-width: 860px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; height: auto; padding: 20px 16px 12px; gap: 14px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .side .brand { padding-right: 0; }
+  .side .brand-name { font-size: 1.7rem; }
+  .tabs { flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; }
+  .tabs .chip { width: auto; flex: 0 0 auto; border-radius: 999px; border: 1px solid var(--line); padding: 7px 12px; }
+  .tabs .chip[aria-pressed="true"] { border-color: var(--red); }
+  .side-cta { display: none; }
+  .top { padding: 12px 16px; }
+  .notebook { padding: 16px 16px 32px; }
+  .foot { padding: 16px; }
+  .grid { columns: 1; }
+}
+a.btn { text-decoration: none; }
+.excerpt, .story { overflow-wrap: anywhere; }
