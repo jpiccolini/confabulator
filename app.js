@@ -79,7 +79,15 @@ const catName = (id) =>
 const toDate = (t) => (t?.toDate ? t.toDate() : t instanceof Date ? t : t ? new Date(t) : null);
 const ms = (t) => toDate(t)?.getTime() || Date.now();
 const fmtDate = (t) => { const d = toDate(t); return d ? d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "just now"; };
-const myName = () => (S.user?.displayName || S.user?.email?.split("@")[0] || "Someone").slice(0, 60);
+// Names with normal capitals: "dewi win" → "Dewi Win", "JULIA" → "Julia".
+// A word that already mixes capitals ("McKenna", "DeShawn") is left as typed.
+function nameCase(name) {
+  return String(name || "").trim().replace(/\s+/g, " ").split(" ").map((word) =>
+    word === word.toLowerCase() || word === word.toUpperCase()
+      ? word.toLowerCase().replace(/(^|[-'’])(\p{L})/gu, (m, sep, ch) => sep + ch.toUpperCase())
+      : word).join(" ");
+}
+const myName = () => nameCase(S.user?.displayName || S.user?.email?.split("@")[0] || "Someone").slice(0, 60);
 
 function toast(msg) {
   document.querySelectorAll(".toast").forEach((t) => t.remove());
@@ -295,8 +303,8 @@ function buildGroups(entries = S.entries) {
   }
   return [...map.entries()].map(([key, list]) => {
     list.sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
-    const lead = list.reduce((best, e) => (plainText(e.story).length + (e.imageUrl ? 40 : 0) >
-      plainText(best.story).length + (best.imageUrl ? 40 : 0) ? e : best), list[0]);
+    // The first person to post it leads: their words go on the card and at the top of the group.
+    const lead = list[0];
     const people = [...new Map(list.map((e) => [e.authorId, e.authorName])).values()];
     // Name, category, place and year come from the first post; the story shown on the card from the fullest.
     const first = list[0];
@@ -412,7 +420,7 @@ async function startFirebase() {
         ));
         adminUnsubs.push(listen("all", fb.query(fb.collection(db, "entries"), fb.limit(2000))));
         adminUnsubs.push(fb.onSnapshot(fb.collection(db, "people"),
-          (snap) => { S.people = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })); refresh(); },
+          (snap) => { S.people = snap.docs.map((d) => { const p = d.data({ serverTimestamps: "estimate" }); return { id: d.id, ...p, name: nameCase(p.name) }; }); refresh(); },
           (err) => console.warn("people", err.message)));
         adminUnsubs.push(fb.onSnapshot(
           fb.query(fb.collection(db, "matchLog"), fb.orderBy("createdAt", "desc"), fb.limit(300)),
@@ -437,7 +445,7 @@ const SRC = {};
 let backfilled = false;
 function mergeEntries() {
   const all = new Map();
-  for (const key of ["pub", "own", "all"]) for (const [id, e] of SRC[key] || []) all.set(id, e);
+  for (const key of ["pub", "own", "all"]) for (const [id, e] of SRC[key] || []) all.set(id, { ...e, authorName: nameCase(e.authorName) });
   S.entries = [...all.values()].sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
   render();
   refreshOpenDialogs();
@@ -836,9 +844,13 @@ function card(g) {
   const img = groupImage(g, 640);
   const n = g.people.length;
   const fresh = g.list.some(isNew);
-  const from = n === 1
-    ? `from ${e.authorName} · ${fmtDate(e.createdAt)}`
-    : n === 2 ? `from ${names(g.people)}` : `from ${g.people.slice(0, 2).join(", ")} and ${n - 2} more`;
+  // First poster on one line; everyone who responded on the next.
+  const responders = g.people.filter((p) => p !== e.authorName);
+  const from = [
+    h("div", { class: "from" }, `from ${e.authorName} · ${fmtDate(e.createdAt)}`),
+    responders.length ? h("div", { class: "from also" }, (responders.length <= 3
+      ? `+ ${names(responders)}` : `+ ${responders.slice(0, 2).join(", ")} and ${responders.length - 2} more`)) : null,
+  ];
   return h("article", {
     class: "card" + (n > 1 ? " stack" : ""), tabindex: "0", role: "button",
     "aria-label": `${t.title}, ${catName(t.categoryId)}${n > 1 ? `, recommended by ${n} friends` : ""}`,
@@ -850,7 +862,7 @@ function card(g) {
       h("h3", {}, t.title),
       metaLine(t) ? h("div", { class: "place" }, metaLine(t)) : null,
       e.story ? h("p", { class: "excerpt" }, plainText(e.story)) : null,
-      h("div", { class: "from" }, from)),
+      from),
     postmark(catName(t.categoryId), g.list[0].createdAt),
     n > 1 ? h("span", { class: "count-stamp", title: `${n} friends recommend this` }, `×${n} friends`) : null,
     fresh ? h("span", { class: "new-stamp" }, "New") : null,

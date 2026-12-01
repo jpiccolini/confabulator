@@ -394,3 +394,4 @@ dialog.sheet { background: var(--card); color: var(--ink); border-color: var(--l
 a.btn { text-decoration: none; }
 .excerpt, .story { overflow-wrap: anywhere; }
 .fmtbtn.linkbtn { display: inline-grid; place-items: center; }
+.card .from.also { margin-top: 0; color: var(--teal); }
