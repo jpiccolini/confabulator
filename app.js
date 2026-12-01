@@ -29,7 +29,7 @@ const S = {
   cat: "all",
   q: "",
   person: null,        // uid to filter by
-  sort: "newest",      // newest | most | az
+  sort: "newest",      // newest (first posted) | active (latest post or +1) | most | az
   editingId: null,
 };
 
@@ -779,7 +779,8 @@ function filteredGroups() {
     (!S.person || g.list.some((e) => e.authorId === S.person)) &&
     (!q || g.list.some(hit)));
   const order = {
-    newest: (a, b) => b.latest - a.latest,
+    newest: (a, b) => ms(b.list[0].createdAt) - ms(a.list[0].createdAt),
+    active: (a, b) => b.latest - a.latest,
     most: (a, b) => b.people.length - a.people.length || b.latest - a.latest,
     az: (a, b) => normTitle(a.head.title).localeCompare(normTitle(b.head.title)),
   }[S.sort] || ((a, b) => b.latest - a.latest);
@@ -879,12 +880,26 @@ function renderGrid() {
       : S.isMember ? "No favorites yet. Add the first one." : !S.user ? "No favorites posted yet. Sign in with Google to add the first one." : "No favorites posted yet.";
     grid.replaceChildren(h("div", { class: "empty" }, msg));
   } else {
-    grid.replaceChildren(...list.map(card));
+    // Masonry that reads left to right: card 1, 2, 3 across the top, 4, 5, 6 next, each
+    // dropped into its own column so the uneven heights still pack together.
+    const n = gridColumns();
+    const cols = Array.from({ length: n }, () => h("div", { class: "col" }));
+    list.forEach((g, i) => cols[i % n].append(card(g)));
+    grid.style.setProperty("--cols", n);
+    grid.replaceChildren(...cols);
   }
   const people = new Set(S.entries.map((e) => e.authorId)).size;
   const things = buildGroups().length;
   $("#count").textContent = `${things} favorites from ${people} ${people === 1 ? "friend" : "friends"}`;
 }
+
+// How many columns fit: 1 on phones, 2 on narrow windows, 3 otherwise.
+function gridColumns() {
+  const w = $("#grid").clientWidth || innerWidth;
+  return w < 560 ? 1 : w < 880 ? 2 : 3;
+}
+let lastCols = 0;
+addEventListener("resize", () => { const n = gridColumns(); if (n !== lastCols) { lastCols = n; renderGrid(); } });
 
 // The side panel's add button and invitation line.
 function renderSide() {
@@ -1035,6 +1050,9 @@ function openEditor(e = null) {
   $("#fImage").value = e?.imageUrl || "";
   $("#formMsg").textContent = "";
   $("#suggestMsg").textContent = "";
+  $("#helpBox").hidden = true;
+  $("#helpBtn").setAttribute("aria-expanded", "false");
+  $("#helpBtn").hidden = !helpEmail();
   updatePreview();
   $("#uploadBox").replaceChildren(cloudinary.cloudName && cloudinary.uploadPreset
     ? h("label", { for: "fFile" }, "Or upload a photo",
@@ -1118,6 +1136,51 @@ $("#entryForm").addEventListener("submit", async (ev) => {
   }
 });
 $("#cancelBtn").addEventListener("click", () => $("#editor").close());
+
+// "Need help?" in the add/edit form: opens the person's own email, addressed to the owner,
+// with what they've typed so far, and notes the request in the hub's activity feed.
+const helpEmail = () => site.helpEmail || "";
+function helpMessage() {
+  const v = (id) => $(id).value.trim();
+  const lines = [
+    `Hi ${site.ownerName},`,
+    "",
+    `I need help with: ${v("#helpWhat").toLowerCase()}.`,
+    "",
+    "(Say what happened or what you expected here.)",
+    "",
+    "--- What I'm posting ---",
+    `Title: ${v("#fTitle") || "(not filled in yet)"}`,
+    `Category: ${catName($("#fCat").value)}`,
+    `Links: ${v("#fLinks").replace(/\s+/g, " ") || "(none)"}`,
+    `Photo link: ${v("#fImage") || "(none)"}`,
+    $("#formMsg").textContent ? `Message on screen: ${$("#formMsg").textContent}` : "",
+    `Signed in as: ${S.user?.email || "not signed in"}`,
+  ].filter((l) => l !== null);
+  return { subject: `${site.name} help: ${v("#helpWhat").toLowerCase()}`, body: lines.join("\n") };
+}
+function updateHelpLink() {
+  const { subject, body } = helpMessage();
+  $("#helpMail").href = `mailto:${encodeURIComponent(helpEmail())}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+$("#helpBtn").addEventListener("click", () => {
+  const box = $("#helpBox");
+  box.hidden = !box.hidden;
+  $("#helpBtn").setAttribute("aria-expanded", String(!box.hidden));
+  $("#helpOwner").textContent = site.ownerName;
+  $("#helpNote").textContent = helpEmail() ? `It goes to ${helpEmail()}.` : "";
+  if (!box.hidden) updateHelpLink();
+});
+$("#helpWhat").addEventListener("change", updateHelpLink);
+$("#helpMail").addEventListener("click", () => {
+  updateHelpLink();   // pick up anything typed since the box opened
+  if (!DEMO) window.hub?.activity?.("help", `${myName()} asked for help: ${$("#helpWhat").value.toLowerCase()}`, { actor: myName() });
+  $("#helpNote").textContent = `If no email window opened, use "Copy the email address" and write from your email. It goes to ${helpEmail()}.`;
+});
+$("#helpCopy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(helpEmail()); toast("Email address copied"); }
+  catch { window.prompt("Copy this address:", helpEmail()); }
+});
 
 // Turns the selected words into a link: [words](https://…). With nothing selected,
 // it inserts "link text" ready to type over.

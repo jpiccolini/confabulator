@@ -31,6 +31,7 @@ export const site = {
   name: "Confabulator",
   tagline: "Favorites from friends, with the story behind each one.",
   ownerName: "Jim", // shown in "ask Jim to add you"
+  helpEmail: "jim.piccolini@gmail.com", // where "Need help with a photo or link?" emails go
 };
 
 // 4) Project hub: the Suggestion button and the shared activity feed.

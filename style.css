@@ -395,3 +395,15 @@ a.btn { text-decoration: none; }
 .excerpt, .story { overflow-wrap: anywhere; }
 .fmtbtn.linkbtn { display: inline-grid; place-items: center; }
 .card .from.also { margin-top: 0; color: var(--teal); }
+
+/* Masonry that reads left to right: JavaScript deals cards into --cols columns. */
+.grid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); column-gap: 30px; columns: auto; align-items: start; }
+.grid .col { display: flex; flex-direction: column; min-width: 0; }
+.grid .empty { grid-column: 1 / -1; }
+@media (max-width: 860px) { .grid { columns: auto; } }
+
+/* Help box in the add/edit form */
+.help-btn { margin-left: auto; color: var(--teal); }
+.helpbox { display: grid; gap: 10px; padding: 14px; border: 1.5px dashed var(--teal); border-radius: 8px; }
+.helpbox p { margin: 0; font-size: .92rem; }
+.helpbox .hint { color: var(--muted); }

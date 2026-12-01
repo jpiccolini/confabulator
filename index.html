@@ -51,7 +51,8 @@
           <div class="viewbar">
             <label for="sort">Sort
               <select id="sort">
-                <option value="newest">Newest</option>
+                <option value="newest">Newest posts</option>
+                <option value="active">Latest activity</option>
                 <option value="most">Most recommended</option>
                 <option value="az">A to Z</option>
               </select>
@@ -123,6 +124,22 @@
       <div class="actions">
         <button type="submit" class="btn primary" id="saveBtn">Post it</button>
         <button type="button" class="btn" id="cancelBtn">Cancel</button>
+        <button type="button" class="btn ghost help-btn" id="helpBtn" aria-expanded="false" aria-controls="helpBox">Need help with a photo or link?</button>
+      </div>
+      <div class="helpbox" id="helpBox" hidden>
+        <p>Stuck? Send a quick note and <span id="helpOwner">Jim</span> will help. What you've typed so far goes along with it.</p>
+        <label for="helpWhat">What's giving you trouble?
+          <select id="helpWhat">
+            <option>Adding a photo</option>
+            <option>Adding a link</option>
+            <option>Something else</option>
+          </select>
+        </label>
+        <div class="row">
+          <a class="btn primary" id="helpMail" href="#">Email for help</a>
+          <button type="button" class="btn" id="helpCopy">Copy the email address</button>
+        </div>
+        <p class="hint" id="helpNote"></p>
       </div>
     </form>
   </dialog>
