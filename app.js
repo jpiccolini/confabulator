@@ -122,11 +122,15 @@ function entryLinks(e) {
   return list.filter(isHttp);
 }
 
-// The story text with any web addresses turned into clickable links.
+// The story text with links made clickable: [words](https://…) shows just the words
+// as a link; a bare web address shows as itself.
+const WORD_LINK = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/;
 function linkify(text) {
-  const parts = String(text).split(/(https?:\/\/[^\s<>"]+)/g);
+  const parts = String(text).split(/(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>"]+)/g);
   return parts.map((part, i) => {
     if (i % 2 === 0) return part;
+    const named = part.match(WORD_LINK);
+    if (named) return h("a", { href: named[2], target: "_blank", rel: "noopener" }, named[1]);
     const trail = part.match(/[.,;:!?)\]]+$/)?.[0] || "";
     const url = trail ? part.slice(0, -trail.length) : part;
     return [h("a", { href: url, target: "_blank", rel: "noopener" }, url), trail];
@@ -148,7 +152,7 @@ function richText(text) {
 const metaLine = (e) => [e.place, e.year].filter(Boolean).join(" · ");
 
 // The story as plain text, for card previews and search.
-const plainText = (text) => String(text || "").replace(/\*\*([^*\n]+?)\*\*/g, "$1").replace(/\*([^*\s][^*\n]*?)\*/g, "$1");
+const plainText = (text) => String(text || "").replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1").replace(/\*\*([^*\n]+?)\*\*/g, "$1").replace(/\*([^*\s][^*\n]*?)\*/g, "$1");
 
 // Wraps the selected words in the story box with ** or *.
 function wrapSelection(marker) {
@@ -1103,14 +1107,32 @@ $("#entryForm").addEventListener("submit", async (ev) => {
 });
 $("#cancelBtn").addEventListener("click", () => $("#editor").close());
 
-// Bold and italic: the B and I buttons, or Cmd/Ctrl+B and Cmd/Ctrl+I in the story box.
+// Turns the selected words into a link: [words](https://…). With nothing selected,
+// it inserts "link text" ready to type over.
+function linkSelection() {
+  const t = $("#fStory");
+  const { selectionStart: a, selectionEnd: b, value: v } = t;
+  const words = v.slice(a, b).trim() || "link text";
+  let url = (window.prompt(`Paste the web address for “${words}”`, "https://") || "").trim();
+  if (!url || url === "https://") { t.focus(); return; }
+  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+  url = url.replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29");   // keeps Wikipedia-style addresses working
+  const md = `[${words}](${url})`;
+  t.value = v.slice(0, a) + md + v.slice(b);
+  t.focus();
+  t.setSelectionRange(a + 1, a + 1 + words.length);   // the words stay selected, easy to retype
+}
+
+// Bold, italic and link: the B, I and Link buttons, or Cmd/Ctrl+B, +I and +K in the story box.
 $("#boldBtn").addEventListener("click", () => wrapSelection("**"));
 $("#italicBtn").addEventListener("click", () => wrapSelection("*"));
+$("#linkBtn").addEventListener("click", linkSelection);
 $("#fStory").addEventListener("keydown", (ev) => {
   if (!(ev.metaKey || ev.ctrlKey)) return;
   const k = ev.key.toLowerCase();
   if (k === "b") { ev.preventDefault(); wrapSelection("**"); }
   if (k === "i") { ev.preventDefault(); wrapSelection("*"); }
+  if (k === "k") { ev.preventDefault(); linkSelection(); }
 });
 
 $("#suggestBtn").addEventListener("click", async () => {
