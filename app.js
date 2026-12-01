@@ -1234,6 +1234,131 @@ $("#home").addEventListener("click", (e) => { e.preventDefault(); S.cat = "all";
 // Category approvals, who can post, and the matching report.
 function openAdmin() { renderAdmin(); $("#admin").showModal(); }
 
+// ---------- Contributors (admin) ----------
+// Everyone who has added something: what, when, and how it landed with others.
+// Kinds of entry: a "find" starts a favorite; a "write-up" is a full response to someone
+// else's find; a "+1" is a short response (SHORT_NOTE characters or fewer).
+let openContributor = null;   // the person whose history is expanded
+
+function contributorStats() {
+  const groups = buildGroups();
+  const byGroup = new Map(groups.map((g) => [g.key, g]));
+  const rows = new Map();
+  const row = (id, name) => {
+    if (!rows.has(id)) {
+      const p = S.people.find((x) => x.id === id);
+      rows.set(id, { id, name: p?.name || name, email: p?.email || "", status: p?.status || "ok", joinedAt: p?.joinedAt,
+        finds: 0, writeups: 0, plusOnes: 0, received: 0, items: [], cats: new Map(), first: Infinity, last: 0 });
+    }
+    return rows.get(id);
+  };
+  for (const e of S.entries) {
+    const g = byGroup.get(groupKey(e));
+    const r = row(e.authorId, e.authorName);
+    const kind = g.lead === e ? "find" : plainText(e.story).length > SHORT_NOTE ? "write-up" : "+1";
+    if (kind === "find") { r.finds++; r.received += g.people.length - 1; }
+    else if (kind === "write-up") r.writeups++;
+    else r.plusOnes++;
+    const t = ms(e.createdAt);
+    r.first = Math.min(r.first, t); r.last = Math.max(r.last, t);
+    const cat = catName(g.head.categoryId);
+    r.cats.set(cat, (r.cats.get(cat) || 0) + 1);
+    r.items.push({ e, g, kind, t, cat, others: g.people.length - 1 });
+  }
+  for (const r of rows.values()) {
+    r.items.sort((a, b) => b.t - a.t);
+    r.topCats = [...r.cats.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c]) => c);
+    r.total = r.items.length;
+    if (!isFinite(r.first)) r.first = 0;
+  }
+  return [...rows.values()].sort((a, b) => b.last - a.last);
+}
+
+const firstName = (name) => String(name || "friend").split(" ")[0];
+const monthYear = (t) => new Date(t).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+
+// A thank-you note built from the person's own contributions.
+function thankYou(r) {
+  const finds = r.items.filter((i) => i.kind === "find");
+  const titles = finds.slice(0, 3).map((i) => i.g.head.title);
+  const best = [...finds].sort((a, b) => b.others - a.others)[0];
+  const parts = [`Hi ${firstName(r.name)},`, ""];
+  let p1 = `Thank you for adding to ${site.name}!`;
+  if (finds.length) p1 += ` Since ${monthYear(r.first)}, you've shared ${finds.length} favorite${finds.length === 1 ? "" : "s"}` +
+    (titles.length ? `, including ${names(titles)}.` : ".");
+  else p1 += ` Since ${monthYear(r.first)}, you've been backing up other people's favorites.`;
+  parts.push(p1);
+  const extras = [];
+  if (best && best.others > 0) extras.push(`Your pick of ${best.g.head.title} has been seconded by ${best.others} ${best.others === 1 ? "friend" : "friends"}.`);
+  const backed = r.plusOnes + r.writeups;
+  if (backed === 1) extras.push("You've also backed up someone else's recommendation, which is exactly what keeps it fun.");
+  else if (backed > 1) extras.push(`You've also backed up ${backed} of other people's recommendations, which is exactly what keeps it fun.`);
+  if (r.topCats.length) extras.push(`I'm noticing you have a great eye for ${r.topCats.slice(0, 2).map((c) => c.toLowerCase()).join(" and ")}.`);
+  if (extras.length) parts.push("", extras.join(" "));
+  parts.push("", "Thanks for making it worth visiting. Keep them coming!", "", site.ownerName);
+  return parts.join("\n");
+}
+
+function openContributors() { openContributor = null; renderContributors(); $("#contribs").showModal(); }
+
+function renderContributors() {
+  const dlg = $("#contribs");
+  const rows = contributorStats();
+  const all = rows.reduce((a, r) => ({ finds: a.finds + r.finds, plus: a.plus + r.plusOnes + r.writeups }), { finds: 0, plus: 0 });
+  const month = Date.now() - 30 * 864e5;
+  const active = rows.filter((r) => r.last > month).length;
+  const stat = (k, v) => h("div", { class: "cstat" }, h("div", { class: "v" }, v), h("div", { class: "k" }, k));
+
+  const detail = (r) => {
+    const msg = h("textarea", { rows: "11", "aria-label": `Thank-you message for ${r.name}` });
+    msg.value = thankYou(r);
+    const mail = h("a", { class: "btn primary", href: "#", onclick: (ev) => {
+      if (!r.email) { ev.preventDefault(); toast("No email on file for this person yet."); return; }
+      ev.currentTarget.href = `mailto:${encodeURIComponent(r.email)}?subject=${encodeURIComponent(`Thank you for adding to ${site.name}`)}&body=${encodeURIComponent(msg.value)}`;
+    } }, r.email ? `Email ${firstName(r.name)}` : "No email on file");
+    return h("div", { class: "cdetail" },
+      h("div", { class: "ctimeline" },
+        h("h3", {}, `Everything ${firstName(r.name)} added`),
+        h("ul", {}, r.items.map((i) => h("li", {},
+          h("span", { class: "when" }, fmtDate(i.e.createdAt)),
+          h("span", { class: "kind k-" + i.kind.replace(/[^a-z]/g, "") }, i.kind),
+          h("a", { href: "#", onclick: (ev) => { ev.preventDefault(); dlg.close(); openDetail(i.g.key, i.e.id); } }, i.g.head.title),
+          h("span", { class: "why" }, ` · ${i.cat}`, i.kind === "find" && i.others ? ` · seconded by ${i.others}` : "", i.e.hidden ? " · hidden" : "")))),
+      ),
+      h("div", { class: "cthanks" },
+        h("h3", {}, "Say thanks"),
+        h("p", { class: "hint" }, "Written from their own contributions. Edit anything before sending."),
+        msg,
+        h("div", { class: "row" }, mail,
+          h("button", { class: "btn", onclick: () => { msg.value = thankYou(r); } }, "Start over"))));
+  };
+
+  dlg.replaceChildren(h("div", { class: "sheet-inner admin contribs" },
+    h("div", { class: "row", style: "justify-content:space-between" },
+      h("h2", {}, "Contributors"),
+      h("button", { class: "btn", onclick: () => { dlg.close(); openAdmin(); } }, "← Back to Admin")),
+    h("div", { class: "cstats" },
+      stat("Contributors", rows.length), stat("Active in the last 30 days", active),
+      stat("Favorites found", all.finds), stat("+1s and write-ups", all.plus)),
+    rows.length ? h("div", { class: "tablewrap" }, h("table", { class: "ctable" },
+      h("thead", {}, h("tr", {}, ["Who", "Joined", "Finds", "Write-ups", "+1s", "Seconded", "Favorite topics", "Last active", ""].map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, rows.map((r) => [
+        h("tr", { class: openContributor === r.id ? "open" : "" },
+          h("td", {}, h("b", {}, r.name), r.status !== "ok" ? h("span", { class: "status-tag" }, r.status) : null, r.email ? h("div", { class: "why" }, r.email) : null),
+          h("td", {}, r.joinedAt ? fmtDate(r.joinedAt) : fmtDate(r.first)),
+          h("td", { class: "num" }, r.finds), h("td", { class: "num" }, r.writeups), h("td", { class: "num" }, r.plusOnes),
+          h("td", { class: "num", title: "+1s and write-ups their finds received" }, r.received),
+          h("td", {}, r.topCats.join(", ") || "—"),
+          h("td", {}, r.last ? fmtDate(r.last) : "—"),
+          h("td", {}, h("button", { class: "btn small" + (openContributor === r.id ? " primary" : ""), "aria-expanded": String(openContributor === r.id),
+            onclick: () => { openContributor = openContributor === r.id ? null : r.id; renderContributors(); } },
+            openContributor === r.id ? "Close" : "History and thanks"))),
+        openContributor === r.id ? h("tr", { class: "cdetail-row" }, h("td", { colspan: "9" }, detail(r))) : null,
+      ])))) : h("p", { class: "hint" }, "Nobody has posted yet."),
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: () => dlg.close() }, "Done")),
+  ));
+}
+
 const LOG_TEXT = {
   "auto-grouped": (l) => [h("b", {}, l.actorName), ` posted “${l.title}”, grouped with ${l.matchedAuthor}'s “${l.matchedTitle}”`],
   "merged-own":   (l) => [h("b", {}, l.actorName), ` posted “${l.title}” again; added to their earlier “${l.matchedTitle}”`],
@@ -1290,6 +1415,8 @@ function renderAdmin() {
 
   dlg.replaceChildren(h("div", { class: "sheet-inner admin" },
     h("h2", {}, "Admin"),
+    h("div", { class: "row" },
+      h("button", { class: "btn primary", onclick: () => { dlg.close(); openContributors(); } }, "Contributors and thank-yous")),
     HUB ? h("p", { class: "hint" }, h("a", { href: `${HUB}/admin.html?site=${encodeURIComponent(projectHub.site)}`, target: "_blank", rel: "noopener" },
       "Suggestions and activity for this site, in the project hub ↗")) : null,
 

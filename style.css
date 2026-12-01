@@ -407,3 +407,28 @@ a.btn { text-decoration: none; }
 .helpbox { display: grid; gap: 10px; padding: 14px; border: 1.5px dashed var(--teal); border-radius: 8px; }
 .helpbox p { margin: 0; font-size: .92rem; }
 .helpbox .hint { color: var(--muted); }
+
+/* Contributors page (admin) */
+dialog.sheet.wide { width: min(1080px, calc(100vw - 24px)); }
+.cstats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.cstat { background: var(--paper); padding: 12px 14px; }
+.cstat .v { font: 700 1.8rem/1.1 var(--display); color: var(--navy); font-variant-numeric: tabular-nums; }
+.cstat .k { font: 500 .7rem var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-top: 4px; }
+.ctable { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.ctable th { font: 500 .68rem var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ctable td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ctable td.num { font: 600 1rem var(--mono); font-variant-numeric: tabular-nums; text-align: center; }
+.ctable tr.open td { background: color-mix(in srgb, var(--red) 8%, transparent); }
+.ctable .why { color: var(--muted); font-size: .8rem; }
+.cdetail-row td { background: var(--paper); }
+.cdetail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; padding: 6px 2px; }
+@media (max-width: 760px) { .cdetail { grid-template-columns: minmax(0, 1fr); } }
+.cdetail h3 { margin: 0 0 8px; }
+.ctimeline ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 320px; overflow-y: auto; }
+.ctimeline li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; border: 0; padding: 4px 0; border-bottom: 1px dashed var(--line); border-radius: 0; justify-content: flex-start; }
+.ctimeline .when { font: 400 .74rem var(--mono); color: var(--muted); min-width: 92px; }
+.kind { font: 500 .64rem var(--mono); text-transform: uppercase; letter-spacing: .06em; padding: 1px 6px; border-radius: 3px; background: var(--line); color: var(--ink); }
+.kind.k-find { background: var(--red); color: var(--on-red); }
+.kind.k-writeup { background: var(--teal); color: var(--paper); }
+.cthanks { display: grid; gap: 8px; align-content: start; }
+.cthanks textarea { font: 400 .95rem/1.5 var(--body); color: var(--ink); background: var(--card); border: 1.5px solid var(--line); border-radius: 6px; padding: 10px 12px; width: 100%; box-sizing: border-box; resize: vertical; }
