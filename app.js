@@ -1175,12 +1175,9 @@ $("#helpWhat").addEventListener("change", updateHelpLink);
 $("#helpMail").addEventListener("click", () => {
   updateHelpLink();   // pick up anything typed since the box opened
   if (!DEMO) window.hub?.activity?.("help", `${myName()} asked for help: ${$("#helpWhat").value.toLowerCase()}`, { actor: myName() });
-  $("#helpNote").textContent = `If no email window opened, use "Copy the email address" and write from your email. It goes to ${helpEmail()}.`;
+  $("#helpNote").textContent = `If no email window opened, write to ${helpEmail()} from your usual email.`;
 });
-$("#helpCopy").addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(helpEmail()); toast("Email address copied"); }
-  catch { window.prompt("Copy this address:", helpEmail()); }
-});
+
 
 // Turns the selected words into a link: [words](https://…). With nothing selected,
 // it inserts "link text" ready to type over.
