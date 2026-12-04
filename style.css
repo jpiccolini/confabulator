@@ -464,3 +464,5 @@ dialog.sheet.wide { width: min(1080px, calc(100vw - 24px)); }
 .dot[aria-current="true"] { background: var(--red); }
 .slide-count { font: 500 .75rem var(--mono); color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .slides { scroll-behavior: auto; } }
+.form label.upload-btn { display: inline-flex; align-items: center; gap: 8px; justify-self: start; border-color: var(--teal); position: relative; text-transform: none; letter-spacing: 0; font: 600 .9rem var(--body); color: var(--ink); border-style: dashed; cursor: pointer; padding: 9px 14px; }
+.form label.upload-btn:focus-within { outline: 2px solid var(--mustard); outline-offset: 2px; }

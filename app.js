@@ -336,6 +336,10 @@ function groupLinks(g) {
 
 const names = (list) => list.length <= 2 ? list.join(" and ") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
 
+// Categories in A to Z order, except "Other", which always comes last.
+const isOther = (c) => c.id === "other" || /^other$/i.test(String(c.name).trim());
+const byCategory = (a, b) => isOther(a) - isOther(b) || a.name.localeCompare(b.name);
+
 // ---------- 3. Firebase wiring ----------
 async function startFirebase() {
   const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}`;
@@ -353,7 +357,7 @@ async function startFirebase() {
   fb.onSnapshot(
     fb.query(fb.collection(db, "categories"), fb.where("status", "==", "active")),
     (snap) => {
-      S.categories = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name));
+      S.categories = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort(byCategory);
       render();
     },
     (err) => showBanner("Error", "Couldn't load categories: " + err.message)
@@ -678,7 +682,7 @@ async function suggestCategory(name) {
   const id = slug(name);
   if (!id) throw new Error("Type a category name first.");
   if (S.categories.some((c) => c.id === id)) throw new Error(`"${catName(id)}" already exists.`);
-  if (DEMO) { S.categories.push({ id, name }); return; }
+  if (DEMO) { S.categories.push({ id, name }); S.categories.sort(byCategory); return; }
   await fb.setDoc(fb.doc(db, "categories", id), {
     name,
     status: S.isAdmin ? "active" : "pending",
@@ -692,7 +696,7 @@ async function uploadToCloudinary(file) {
   const body = new FormData();
   body.append("file", file);
   body.append("upload_preset", cloudinary.uploadPreset);
-  body.append("folder", "confabulator");
+  // The folder and size limits are set on the upload preset in Cloudinary, not here.
   const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudinary.cloudName}/image/upload`, { method: "POST", body });
   const json = await res.json();
   if (!res.ok) throw new Error(json.error?.message || "Upload failed");
@@ -1106,8 +1110,8 @@ function openEditor(e = null) {
   $("#helpBtn").hidden = !helpEmail();
   updatePreview();
   $("#uploadBox").replaceChildren(cloudinary.cloudName && cloudinary.uploadPreset
-    ? h("label", { for: "fFile" }, "Or upload a photo",
-        h("input", { id: "fFile", type: "file", accept: "image/*", onchange: onFile }))
+    ? h("label", { for: "fFile", class: "upload-btn btn" }, "Upload a photo from your phone or computer",
+        h("input", { id: "fFile", type: "file", accept: "image/*", multiple: "", class: "sr", onchange: onFile }))
     : "");
   $("#editor").showModal();
 }
@@ -1137,19 +1141,25 @@ function updatePreview() {
 }
 $("#fImage").addEventListener("input", updatePreview);
 
+// Uploads one or more photos to Cloudinary and adds each link as a new line in Photo links.
 async function onFile(ev) {
-  const file = ev.target.files[0];
-  if (!file) return;
-  if (file.size > 10 * 1024 * 1024) { $("#formMsg").textContent = "That photo is over 10 MB. Try a smaller one."; return; }
-  $("#formMsg").textContent = "Uploading photo…";
+  const room = MAX_PHOTOS - photoLines().length;
+  const files = [...ev.target.files].slice(0, Math.max(0, room));
+  ev.target.value = "";
+  if (!files.length) { $("#formMsg").textContent = room <= 0 ? `That's already ${MAX_PHOTOS} photos, the most one favorite can have.` : ""; return; }
+  const tooBig = files.find((f) => f.size > 10 * 1024 * 1024);
+  if (tooBig) { $("#formMsg").textContent = `${tooBig.name} is over 10 MB. Try a smaller one.`; return; }
   $("#saveBtn").disabled = true;
   try {
-    const url = await uploadToCloudinary(file);
-    $("#fImage").value = [...photoLines(), url].join("\n");
-    updatePreview();
+    for (const [i, file] of files.entries()) {
+      $("#formMsg").textContent = files.length > 1 ? `Uploading photo ${i + 1} of ${files.length}…` : "Uploading photo…";
+      const url = await uploadToCloudinary(file);
+      $("#fImage").value = [...photoLines(), url].join("\n");
+      updatePreview();
+    }
     $("#formMsg").textContent = "";
   } catch (err) {
-    $("#formMsg").textContent = "Photo upload failed: " + err.message;
+    $("#formMsg").textContent = "Photo upload failed: " + err.message + ". Try again, or use Need help with a photo or link?";
   } finally {
     $("#saveBtn").disabled = false;
   }
