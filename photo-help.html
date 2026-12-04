@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Adding a photo to Confabulator</title>
+  <meta name="description" content="Step-by-step directions for adding a photo to a favorite on Confabulator.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;1,9..144,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+  <style>
+    :root {
+      --paper: #10201C; --card: #182C27; --ink: #EDE6D6; --head: #F3ECDD; --coral: #E8875C;
+      --sage: #9CC5A1; --gold: #E9B949; --muted: #B3BDB5; --line: #2E4740;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.6 Inter, system-ui, sans-serif; }
+    a { color: var(--sage); }
+    a:focus-visible, summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .wrap { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; display: grid; gap: 22px; }
+    .back { font-size: .95rem; }
+    h1 { margin: 0; font: 700 2.4rem/1.1 Fraunces, Georgia, serif; color: var(--head); }
+    .lead { margin: 0; font: italic 500 1.2rem/1.5 Fraunces, Georgia, serif; color: var(--muted); }
+    .key { background: var(--card); border-left: 0; border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; display: grid; gap: 8px; }
+    .key b { color: var(--gold); font: 500 .75rem 'JetBrains Mono', monospace; letter-spacing: .12em; text-transform: uppercase; }
+    .key p { margin: 0; }
+    h2 { margin: 10px 0 0; font: 700 1.5rem/1.2 Fraunces, Georgia, serif; color: var(--head); }
+    ol { margin: 0; padding-left: 1.4em; display: grid; gap: 10px; }
+    ol li::marker { color: var(--coral); font-weight: 600; }
+    kbd, code { font: 500 .88em 'JetBrains Mono', monospace; background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; color: var(--head); }
+    table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font: 500 .72rem 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+    .tablewrap { overflow-x: auto; }
+    details { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; }
+    summary { cursor: pointer; font: 700 1.15rem Fraunces, Georgia, serif; color: var(--head); }
+    details[open] summary { margin-bottom: 10px; }
+    .ok { color: var(--sage); } .no { color: var(--coral); }
+    ul.list { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <a class="back" href="./">← Back to Confabulator</a>
+    <h1>Adding a photo</h1>
+    <p class="lead">A photo on Confabulator is a link to a picture that already lives on the web. Here's how to grab the right link.</p>
+
+    <section class="key" aria-label="The one thing to know">
+      <b>The one thing to know</b>
+      <p>You need the address of <strong>the picture itself</strong>, not the page it sits on.</p>
+      <p>To check: paste the link into a new browser tab. If you see <span class="ok">only the picture</span>, it's right. If you see <span class="no">a whole web page</span>, it isn't.</p>
+    </section>
+
+    <h2>On a computer (easiest)</h2>
+    <ol>
+      <li>Find the picture you want on the web, for example on a restaurant's site, a museum page, or Wikipedia.</li>
+      <li><strong>Right-click the picture.</strong> On a Mac trackpad, click with two fingers, or hold <kbd>Control</kbd> and click.</li>
+      <li>Choose the menu item that copies the <em>image</em> address. Its name depends on your browser:
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th scope="col">Browser</th><th scope="col">Choose</th></tr></thead>
+            <tbody>
+              <tr><td>Chrome</td><td>Copy image address</td></tr>
+              <tr><td>Safari</td><td>Copy Image Address</td></tr>
+              <tr><td>Edge</td><td>Copy image link</td></tr>
+              <tr><td>Firefox</td><td>Copy Image Link</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </li>
+      <li>On Confabulator, click into <strong>Photo links</strong> and paste with <kbd>Cmd</kbd>+<kbd>V</kbd> (Mac) or <kbd>Ctrl</kbd>+<kbd>V</kbd> (Windows).</li>
+      <li>A small preview appears under the box. <strong>If you see your picture, you're done.</strong> If the preview looks faded with a dashed edge, that link isn't a picture: try again with step 2.</li>
+    </ol>
+
+    <details>
+      <summary>Getting a picture from Wikipedia</summary>
+      <ol>
+        <li>On the Wikipedia article, click the picture. A larger viewer opens.</li>
+        <li>Right-click the large picture and copy the image address, as above.</li>
+        <li>The link should start with <code>https://upload.wikimedia.org/</code>. A link containing <code>/wiki/</code> is the page, not the picture.</li>
+      </ol>
+    </details>
+
+    <details>
+      <summary>Getting a picture from Google Images</summary>
+      <ol>
+        <li>Click the result you like. A larger version opens beside the results.</li>
+        <li>Click <strong>Visit</strong> to go to the website it came from. Pictures copied straight from Google's results are often tiny or don't last.</li>
+        <li>On that website, right-click the picture and copy the image address.</li>
+      </ol>
+    </details>
+
+    <details>
+      <summary>On a phone or tablet</summary>
+      <p>Phones make this harder, because touching and holding a picture usually copies the picture rather than its address.</p>
+      <ol>
+        <li>Touch and hold the picture. If the menu offers <strong>Open Image in New Tab</strong> (or similar), choose it.</li>
+        <li>In the new tab, tap the address bar and copy the address.</li>
+        <li>Paste it into <strong>Photo links</strong> on Confabulator.</li>
+      </ol>
+      <p>If your phone doesn't offer that, it's quicker to add the photo later from a computer, or use <strong>Need help with a photo or link?</strong> in the add form.</p>
+    </details>
+
+    <details>
+      <summary>Your own photos (from your phone or camera)</summary>
+      <p>Pictures on your phone or computer don't have a web address yet.</p>
+      <ul class="list">
+        <li>If you see an <strong>Upload a photo</strong> button under the photo box, use it, and the link fills in for you.</li>
+        <li>If not, use <strong>Need help with a photo or link?</strong> in the add form and send the photo by email. It'll be added for you.</li>
+      </ul>
+    </details>
+
+    <h2>Several photos</h2>
+    <ol>
+      <li>Put <strong>one link per line</strong> in Photo links: paste a link, press <kbd>Return</kbd>, paste the next.</li>
+      <li>The <strong>first one is the cover</strong> shown on the front page. Up to 8 photos.</li>
+      <li>When someone opens your favorite, the photos play as a slideshow they can swipe through.</li>
+    </ol>
+
+    <h2>Links that won't work</h2>
+    <ul class="list">
+      <li><span class="no">Facebook, Instagram and Google Photos share links:</span> they open a page or need a sign-in.</li>
+      <li><span class="no">A page address</span>, such as a Wikipedia article or a news story. Copy the picture's own address instead.</li>
+      <li><span class="no">A link that starts with <code>data:</code></span>: it's very long and won't save. Try copying from the original website.</li>
+    </ul>
+
+    <a class="back" href="./">← Back to Confabulator</a>
+  </main>
+</body>
+</html>

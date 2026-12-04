@@ -106,11 +106,12 @@
         <textarea id="fLinks" rows="3" placeholder="https://"></textarea>
       </label>
       <div class="imgfield">
-        <label for="fImage">Photo link
-          <input id="fImage" type="url" maxlength="500" placeholder="https://">
+        <label for="fImage">Photo links, one per line (up to 8; the first is the cover)
+          <textarea id="fImage" rows="2" placeholder="https://"></textarea>
         </label>
+        <a class="photo-help" href="photo-help.html" target="_blank" rel="noopener">How do I add a photo? Step-by-step directions ↗</a>
         <div id="uploadBox"></div>
-        <img id="fPreview" alt="" hidden>
+        <div id="fPreview" class="previews" hidden></div>
       </div>
       <details class="suggest">
         <summary>Don't see the right category?</summary>

@@ -53,5 +53,6 @@ export const starterCategories = [
   "Products",
   "Services & trades",
   "Recipes",
+  "Video games",
   "Other",
 ];

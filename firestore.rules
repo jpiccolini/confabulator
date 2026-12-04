@@ -61,7 +61,7 @@ service cloud.firestore {
       return v is string && v.size() <= max;
     }
     function validEntry(d) {
-      return d.keys().hasOnly(['title', 'categoryId', 'place', 'story', 'link', 'links', 'imageUrl', 'year', 'groupId', 'hidden',
+      return d.keys().hasOnly(['title', 'categoryId', 'place', 'story', 'link', 'links', 'imageUrl', 'year', 'groupId', 'hidden', 'images',
                                'authorId', 'authorName', 'createdAt', 'updatedAt'])
         && d.title is string && d.title.size() > 0 && d.title.size() <= 120
         && shortText(d.categoryId, 60)
@@ -73,6 +73,7 @@ service cloud.firestore {
         && shortText(d.imageUrl, 500)
         && (!('groupId' in d) || shortText(d.groupId, 60))
         && (!('hidden' in d) || d.hidden is bool)
+        && (!('images' in d) || (d.images is list && d.images.size() <= 8))
         && shortText(d.authorName, 60)
         && d.updatedAt == request.time;
     }

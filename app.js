@@ -573,7 +573,8 @@ function mergeInto(old, data) {
     if (!seen.has(k) && links.length < MAX_LINKS) { seen.add(k); links.push(l); }
   }
   const patch = { story, links, link: links[0] || "" };
-  if (!old.imageUrl && data.imageUrl) patch.imageUrl = data.imageUrl;
+  const photos = [...new Set([...entryImages(old), ...(data.images || [])])].slice(0, MAX_PHOTOS);
+  if (photos.length) { patch.images = photos; patch.imageUrl = photos[0]; }
   if (!old.place && data.place) patch.place = data.place;
   if (!old.year && data.year) patch.year = data.year;
   return patch;
@@ -835,8 +836,21 @@ function noPic(e) {
   return h("div", { class: "nopic", "aria-hidden": "true" }, (e.title || "?").trim()[0].toUpperCase());
 }
 
+// An entry's photos: the newer "images" list, or the single "imageUrl" older posts have.
+const MAX_PHOTOS = 8;
+function entryImages(e) {
+  const list = Array.isArray(e?.images) && e.images.length ? e.images : (e?.imageUrl ? [e.imageUrl] : []);
+  return list.filter(isHttp);
+}
+// Every photo in a group, first poster's first, no repeats.
+function groupImages(g) {
+  const seen = new Set(), out = [];
+  for (const e of [g.lead, ...g.list]) for (const u of entryImages(e)) if (!seen.has(u)) { seen.add(u); out.push(u); }
+  return out;
+}
 function groupImage(g, w) {
-  for (const e of [g.lead, ...g.list]) if (isHttp(e.imageUrl)) return sized(e.imageUrl, w);
+  const first = groupImages(g)[0];
+  if (first) return sized(first, w);
   return groupLinks(g).map(youTubeThumb).find(Boolean) || "";
 }
 
@@ -868,6 +882,7 @@ function card(g) {
     n > 1 ? h("span", { class: "count-stamp", title: `${n} friends recommend this` }, `×${n} friends`) : null,
     fresh ? h("span", { class: "new-stamp" }, "New") : null,
     g.list.every((x) => x.hidden) ? h("span", { class: "hidden-stamp" }, "Hidden") : null,
+    groupImages(g).length > 1 ? h("span", { class: "photos-badge" }, `${groupImages(g).length} photos`) : null,
   );
 }
 
@@ -985,7 +1000,8 @@ function drawDetail(key, focusId) {
 
   const links = groupLinks(g);
   dlg.replaceChildren(
-    img ? h("img", { class: "detail-img", src: img, alt: "", onerror: (ev) => ev.target.remove() }) : "",
+    groupImages(g).length > 1 ? slideshow(groupImages(g), g.head.title)
+      : img ? h("img", { class: "detail-img", src: img, alt: "", onerror: (ev) => ev.target.remove() }) : "",
     h("div", { class: "sheet-inner" },
       h("div", { class: "tagline" }, catName(g.head.categoryId)),
       h("h2", {}, g.head.title),
@@ -1014,7 +1030,42 @@ function drawDetail(key, focusId) {
   );
   history.replaceState(null, "", "#e=" + (focusId || e.id));
 }
-$("#detail").addEventListener("close", () => { openKey = null; openFocus = null; history.replaceState(null, "", location.pathname); });
+// A photo group on the reading page: swipe or use the arrows; it moves on by itself
+// every few seconds until someone touches it (and never for people who turn off motion).
+let slideTimer = null;
+function slideshow(urls, title) {
+  clearInterval(slideTimer);
+  const track = h("div", { class: "slides", tabindex: "0", "aria-label": `${title}: ${urls.length} photos. Use the arrow keys to move between them.` },
+    urls.map((u, i) => h("figure", { class: "slide" },
+      h("img", { src: sized(u, 1200), alt: `${title}, photo ${i + 1} of ${urls.length}`, loading: i ? "lazy" : "eager",
+        onerror: (ev) => ev.target.replaceWith(h("div", { class: "slide-missing" }, "This photo didn't load")) }))));
+  const counter = h("span", { class: "slide-count", "aria-live": "polite" }, `1 / ${urls.length}`);
+  const dots = urls.map((_, i) => h("button", { class: "dot", type: "button", "aria-label": `Photo ${i + 1}`, onclick: () => { stop(); go(i); } }));
+  let at = 0;
+  const go = (i) => { at = (i + urls.length) % urls.length; track.scrollTo({ left: at * track.clientWidth, behavior: "smooth" }); };
+  const mark = () => {
+    at = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+    counter.textContent = `${at + 1} / ${urls.length}`;
+    dots.forEach((d, i) => d.setAttribute("aria-current", String(i === at)));
+  };
+  const stop = () => { clearInterval(slideTimer); slideTimer = null; };
+  track.addEventListener("scroll", () => requestAnimationFrame(mark), { passive: true });
+  track.addEventListener("pointerdown", stop);
+  track.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowRight") { ev.preventDefault(); stop(); go(at + 1); }
+    if (ev.key === "ArrowLeft") { ev.preventDefault(); stop(); go(at - 1); }
+  });
+  const box = h("div", { class: "slideshow" }, track,
+    h("button", { class: "slide-nav prev", type: "button", "aria-label": "Previous photo", onclick: () => { stop(); go(at - 1); } }, "‹"),
+    h("button", { class: "slide-nav next", type: "button", "aria-label": "Next photo", onclick: () => { stop(); go(at + 1); } }, "›"),
+    h("div", { class: "slide-foot" }, h("div", { class: "dots" }, dots), counter));
+  requestAnimationFrame(mark);
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) slideTimer = setInterval(() => go(at + 1), 4500);
+  return box;
+}
+
+$("#detail").addEventListener("close", () => {
+  clearInterval(slideTimer); slideTimer = null; openKey = null; openFocus = null; history.replaceState(null, "", location.pathname); });
 
 async function share(e) {
   const url = `${location.origin}${location.pathname}#e=${e.id}`;
@@ -1047,7 +1098,7 @@ function openEditor(e = null) {
   $("#fYear").value = e?.year ?? "";
   $("#fStory").value = e?.story || "";
   $("#fLinks").value = entryLinks(e).join("\n");
-  $("#fImage").value = e?.imageUrl || "";
+  $("#fImage").value = entryImages(e).join("\n");
   $("#formMsg").textContent = "";
   $("#suggestMsg").textContent = "";
   $("#helpBox").hidden = true;
@@ -1061,22 +1112,28 @@ function openEditor(e = null) {
   $("#editor").showModal();
 }
 
-// Shows the photo under the link field, or explains why it can't.
+// Photo links typed so far, one per line.
+const photoLines = () => $("#fImage").value.split(/\s+/).map((l) => l.trim()).filter(Boolean);
+
+// Shows each photo under the box, or explains which one isn't a picture and why.
 function updatePreview() {
-  const url = $("#fImage").value.trim();
-  const p = $("#fPreview");
+  const lines = photoLines();
+  const box = $("#fPreview");
   const msg = $("#formMsg");
   if (msg.dataset.photo) { msg.textContent = ""; delete msg.dataset.photo; }
-  p.hidden = !isHttp(url);
-  if (!isHttp(url)) return;
-  p.onerror = () => {
-    p.hidden = true;
+  const good = lines.filter(isHttp);
+  box.hidden = !good.length;
+  const broken = [];
+  const explain = () => {
+    if (!broken.length) return;
+    const url = broken[0];
     msg.dataset.photo = "1";
-    msg.textContent = /wikipedia\.org\/wiki\//.test(url)
-      ? "That's a Wikipedia page, not the picture. Click the image on Wikipedia until it shows on its own, then right-click it and choose Copy Image Address. The link should start with https://upload.wikimedia.org/"
-      : "That link doesn't load as a picture. Right-click the image itself and choose Copy Image Address.";
+    msg.textContent = (lines.length > 1 ? `Photo ${lines.indexOf(url) + 1} isn't loading. ` : "") + (/wikipedia\.org\/wiki\//.test(url)
+      ? "That's a Wikipedia page, not the picture. Click the image on Wikipedia, then right-click the big version and choose Copy Image Address. It should start with https://upload.wikimedia.org/"
+      : "That link doesn't load as a picture. See the step-by-step directions just above.");
   };
-  p.src = sized(url, 480);
+  box.replaceChildren(...good.map((u, i) => h("img", { src: sized(u, 320), alt: `Photo ${i + 1}`, title: i === 0 ? "Cover photo" : `Photo ${i + 1}`,
+    class: i === 0 ? "cover" : "", onerror: (ev) => { ev.target.classList.add("broken"); broken.push(u); explain(); } })));
 }
 $("#fImage").addEventListener("input", updatePreview);
 
@@ -1087,7 +1144,8 @@ async function onFile(ev) {
   $("#formMsg").textContent = "Uploading photo…";
   $("#saveBtn").disabled = true;
   try {
-    $("#fImage").value = await uploadToCloudinary(file);
+    const url = await uploadToCloudinary(file);
+    $("#fImage").value = [...photoLines(), url].join("\n");
     updatePreview();
     $("#formMsg").textContent = "";
   } catch (err) {
@@ -1100,11 +1158,14 @@ async function onFile(ev) {
 $("#entryForm").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const links = $("#fLinks").value.split(/\s+/).map((l) => l.trim()).filter(Boolean);
-  const imageUrl = $("#fImage").value.trim();
+  const images = photoLines();
+  const imageUrl = images[0] || "";
   const badLink = links.find((l) => !isHttp(l) || l.length > 500);
   if (badLink) { $("#formMsg").textContent = `This link needs to start with https:// : ${badLink.slice(0, 60)}`; return; }
   if (links.length > MAX_LINKS) { $("#formMsg").textContent = `Up to ${MAX_LINKS} links, please. You have ${links.length}.`; return; }
-  if (imageUrl && !isHttp(imageUrl)) { $("#formMsg").textContent = "Photo links need to start with https://"; return; }
+  const badPhoto = images.find((u) => !isHttp(u) || u.length > 500);
+  if (badPhoto) { $("#formMsg").textContent = `Photo links need to start with https:// : ${badPhoto.slice(0, 60)}`; return; }
+  if (images.length > MAX_PHOTOS) { $("#formMsg").textContent = `Up to ${MAX_PHOTOS} photos, please. You have ${images.length}.`; return; }
   const yearText = $("#fYear").value.trim();
   const thisYear = new Date().getFullYear();
   if (yearText && !(/^\d{4}$/.test(yearText) && +yearText >= 1000 && +yearText <= thisYear + 5)) {
@@ -1118,7 +1179,8 @@ $("#entryForm").addEventListener("submit", async (ev) => {
     story: $("#fStory").value.trim(),
     link: links[0] || "",   // first link, kept for older versions of the site
     links,
-    imageUrl,
+    imageUrl,   // the cover, kept for older versions of the site
+    images,
   };
   if (yearText) data.year = Number(yearText);
   $("#saveBtn").disabled = true;
@@ -1153,7 +1215,7 @@ function helpMessage() {
     `Title: ${v("#fTitle") || "(not filled in yet)"}`,
     `Category: ${catName($("#fCat").value)}`,
     `Links: ${v("#fLinks").replace(/\s+/g, " ") || "(none)"}`,
-    `Photo link: ${v("#fImage") || "(none)"}`,
+    `Photo links: ${photoLines().join(" ") || "(none)"}`,
     $("#formMsg").textContent ? `Message on screen: ${$("#formMsg").textContent}` : "",
     `Signed in as: ${S.user?.email || "not signed in"}`,
   ].filter((l) => l !== null);
